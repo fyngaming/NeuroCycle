@@ -98,6 +98,7 @@ export interface ScanHistoryItem {
   name: string;
   category: string;
   date: string;
+  timestamp?: number;
   impact: { co2: number; water: number; energy: number };
   image?: string;
   photoUrl?: string;
@@ -137,6 +138,8 @@ export interface UserBadge {
   awardedAt: string;
   awardedTimestamp?: number;
   pointsReward: number;
+  season?: string;
+  seasonLabel?: string;
 }
 
 export interface LeaderboardRewardConfig {

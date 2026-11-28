@@ -15,12 +15,23 @@ import {
   Flame,
   CheckCircle2,
   Medal,
-  Star
+  Star,
+  Calendar,
+  Clock,
+  RotateCcw,
+  Info
 } from 'lucide-react';
 import { collection, onSnapshot, query, getDocs, doc, setDoc, addDoc } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { BadgeMedal, BadgeCategory, BadgeRank, BADGE_DEFINITIONS } from './BadgeMedal';
 import { RewardClaimDialog } from './RewardClaimDialog';
+import {
+  getCurrentWeekBounds,
+  getSeasonId,
+  getSeasonLabel,
+  getTimeUntilWeeklyReset,
+  parseDateSafe
+} from '../../utils/seasonUtils';
 import type { UserData, UserBadge, LeaderboardRewardConfig } from '../../types';
 
 interface LeaderboardViewProps {
@@ -54,11 +65,27 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   onUpdateUserData
 }) => {
   const [activeCategory, setActiveCategory] = useState<BadgeCategory>('scanner');
+  const [timeframe, setTimeframe] = useState<'weekly' | 'all_time'>('weekly');
+  const [resetCountdown, setResetCountdown] = useState(getTimeUntilWeeklyReset());
+
   const [allUsers, setAllUsers] = useState<any[]>([]);
   const [quizProgressList, setQuizProgressList] = useState<any[]>([]);
   const [allMissions, setAllMissions] = useState<any[]>([]);
   const [rewardConfig, setRewardConfig] = useState<LeaderboardRewardConfig>(DEFAULT_REWARDS);
   const [loading, setLoading] = useState(true);
+
+  // Musim Mingguan Saat Ini
+  const currentSeasonId = useMemo(() => getSeasonId(), []);
+  const currentSeasonLabel = useMemo(() => getSeasonLabel(), []);
+  const weekBounds = useMemo(() => getCurrentWeekBounds(), []);
+
+  // Timer Countdown Reset Otomatis Mingguan
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setResetCountdown(getTimeUntilWeeklyReset());
+    }, 10000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Claim Dialog State
   const [claimDialogData, setClaimDialogData] = useState<{
@@ -69,7 +96,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     isAlreadyClaimed?: boolean;
   } | null>(null);
 
-  // 1. Fetch Users Realtime
+  // 1. Fetch Data Realtime
   useEffect(() => {
     const unsubUsers = onSnapshot(collection(db, 'users'), (snap) => {
       const list = snap.docs.map(d => ({ uid: d.id, ...d.data() }));
@@ -102,11 +129,70 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     };
   }, []);
 
-  // 2. Compute Rankings per Category (dengan Deduplikasi Akun agar 1 user hanya memiliki 1 peringkat)
+  // 2. Compute Rankings per Category & Timeframe (dengan Deduplikasi Akun)
   const leaderboardData = useMemo<LeaderboardEntry[]>(() => {
     if (!allUsers.length) return [];
 
-    // Filter dan deduplikasi pengguna unik berdasarkan nama tampilan & identitas
+    const { monday, sunday } = weekBounds;
+
+    // Helper kalkulasi skor per-user berdasarkan timeframe aktif
+    const getScannerUserScore = (u: any): number => {
+      if (timeframe === 'weekly') {
+        const history = u.scanHistory || [];
+        const weekly = history.filter((s: any) => {
+          const d = parseDateSafe(s.timestamp || s.date || s.createdAt);
+          return d ? (d.getTime() >= monday.getTime() && d.getTime() <= sunday.getTime()) : false;
+        });
+        return weekly.length;
+      }
+      return u.scans || u.scanHistory?.length || 0;
+    };
+
+    const getCollectorUserScore = (u: any): number => {
+      const deposits = u.depositHistory || [];
+      if (timeframe === 'weekly') {
+        const weeklyDeposits = deposits.filter((d: any) => {
+          const dt = parseDateSafe(d.timestamp || d.date || d.createdAt);
+          return dt ? (dt.getTime() >= monday.getTime() && dt.getTime() <= sunday.getTime()) : false;
+        });
+        return weeklyDeposits.reduce((sum: number, d: any) => sum + (Number(d.totalWeight) || 0), 0);
+      }
+      return deposits.reduce((sum: number, d: any) => sum + (Number(d.totalWeight) || 0), 0);
+    };
+
+    const getQuizUserStats = (userId: string, targetKey?: string) => {
+      const userProgress = quizProgressList.filter(p => {
+        if (!p.userId) return false;
+        const matches = p.userId === userId || (targetKey && p.userId === targetKey);
+        if (!matches) return false;
+        const isDone = Boolean(p.completed || p.quizScore !== undefined || p.claimed);
+        if (!isDone) return false;
+        if (timeframe === 'weekly') {
+          const dt = parseDateSafe(p.updatedAt || p.completedAt || p.date || p.createdAt);
+          return dt ? (dt.getTime() >= monday.getTime() && dt.getTime() <= sunday.getTime()) : true;
+        }
+        return true;
+      });
+
+      let completedCount = 0;
+      let totalScore = 0;
+      userProgress.forEach(p => {
+        completedCount++;
+        const m = allMissions.find(m => m.id === p.missionId);
+        const reward = Number(m?.rewardPoints) || 100;
+        if (p.completed || p.claimed) {
+          totalScore += reward;
+        } else if (p.quizScore !== undefined) {
+          const raw = Number(p.quizScore) || 0;
+          totalScore += (raw > 0 && raw <= 10 ? raw * 10 : raw);
+        } else {
+          totalScore += reward;
+        }
+      });
+      return { completedCount, totalScore };
+    };
+
+    // Filter dan deduplikasi pengguna unik
     const userMap = new Map<string, any>();
     const uidToDedupeKey = new Map<string, string>();
 
@@ -115,8 +201,6 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       const displayName = (u.displayName || u.email?.split('@')[0] || 'Pemilah').trim();
       const cleanName = displayName.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-      // Deteksi identitas yang sama:
-      // 1. Akun dengan awalan nama atau email yang sama (misal favianyusuf & favianyusufashari14)
       let dedupeKey = cleanName || email || u.uid;
       if (cleanName.startsWith('favianyusuf') || email.includes('favian') || email.includes('fyanz')) {
         dedupeKey = 'favianyusuf';
@@ -131,7 +215,6 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       if (!existing) {
         userMap.set(dedupeKey, u);
       } else {
-        // Tentukan data mana yang dipertahankan:
         const isCurrent = (currentUser.uid && u.uid === currentUser.uid) ||
                           (currentUser.email && u.email?.toLowerCase() === currentUser.email.toLowerCase()) ||
                           (currentUser.displayName && u.displayName?.toLowerCase() === currentUser.displayName.toLowerCase());
@@ -139,33 +222,20 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                                   (currentUser.email && existing.email?.toLowerCase() === currentUser.email.toLowerCase()) ||
                                   (currentUser.displayName && existing.displayName?.toLowerCase() === currentUser.displayName.toLowerCase());
 
-        // Hitung skor terbesar berdasarkan kategori aktif
         let uScore = 0;
         let existScore = 0;
         if (activeCategory === 'scanner') {
-          uScore = u.scans || u.scanHistory?.length || 0;
-          existScore = existing.scans || existing.scanHistory?.length || 0;
+          uScore = getScannerUserScore(u);
+          existScore = getScannerUserScore(existing);
         } else if (activeCategory === 'collector') {
-          const uDep = u.depositHistory || [];
-          const exDep = existing.depositHistory || [];
-          uScore = uDep.reduce((sum: number, d: any) => sum + (Number(d.totalWeight) || 0), 0);
-          existScore = exDep.reduce((sum: number, d: any) => sum + (Number(d.totalWeight) || 0), 0);
+          uScore = getCollectorUserScore(u);
+          existScore = getCollectorUserScore(existing);
         } else if (activeCategory === 'quiz') {
-          const uQuiz = quizProgressList.filter(p => p.userId === u.uid && (p.completed || p.quizScore !== undefined || p.claimed));
-          const exQuiz = quizProgressList.filter(p => p.userId === existing.uid && (p.completed || p.quizScore !== undefined || p.claimed));
-          const calcQuizPts = (list: any[]) => list.reduce((sum, p) => {
-            const m = allMissions.find(m => m.id === p.missionId);
-            const reward = Number(m?.rewardPoints) || 100;
-            if (p.completed || p.claimed) return sum + reward;
-            const raw = Number(p.quizScore) || 0;
-            return sum + (raw > 0 && raw <= 10 ? raw * 10 : raw);
-          }, 0);
-          uScore = calcQuizPts(uQuiz);
-          existScore = calcQuizPts(exQuiz);
+          uScore = getQuizUserStats(u.uid, dedupeKey).totalScore;
+          existScore = getQuizUserStats(existing.uid, dedupeKey).totalScore;
         }
 
         if (isCurrent && !existingIsCurrent) {
-          // Prioritaskan akun yang sedang login saat ini agar bisa klaim medali
           userMap.set(dedupeKey, {
             ...u,
             scans: Math.max(u.scans || 0, existing.scans || 0),
@@ -177,7 +247,6 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             userMap.set(dedupeKey, u);
           }
         } else if (existingIsCurrent) {
-          // Jika existing adalah currentUser, pertahankan currentUser dengan skor tertinggi
           userMap.set(dedupeKey, {
             ...existing,
             scans: Math.max(existing.scans || 0, u.scans || 0),
@@ -193,14 +262,14 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
     if (activeCategory === 'scanner') {
       entries = dedupedUsers.map(u => {
-        const scanCount = u.scans || u.scanHistory?.length || 0;
+        const score = getScannerUserScore(u);
         return {
           uid: u.uid,
           displayName: u.displayName || u.email?.split('@')[0] || 'Pemilah',
           email: u.email || '',
           level: u.level || 'Pemula',
-          score: scanCount,
-          secondaryScore: `${scanCount} Scan AI`,
+          score,
+          secondaryScore: timeframe === 'weekly' ? `${score} Scan AI (Minggu Ini)` : `${score} Scan AI Total`,
           isCurrentUser: (currentUser.uid && u.uid === currentUser.uid) ||
                          (currentUser.email && u.email?.toLowerCase() === currentUser.email.toLowerCase()) ||
                          (currentUser.displayName && u.displayName?.toLowerCase() === currentUser.displayName.toLowerCase())
@@ -209,15 +278,14 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       entries.sort((a, b) => b.score - a.score);
     } else if (activeCategory === 'collector') {
       entries = dedupedUsers.map(u => {
-        const deposits = u.depositHistory || [];
-        const totalKg = deposits.reduce((sum: number, d: any) => sum + (Number(d.totalWeight) || 0), 0);
+        const score = getCollectorUserScore(u);
         return {
           uid: u.uid,
           displayName: u.displayName || u.email?.split('@')[0] || 'Pemilah',
           email: u.email || '',
           level: u.level || 'Pemula',
-          score: Number(totalKg.toFixed(1)),
-          secondaryScore: `${totalKg.toFixed(1)} Kg Setoran`,
+          score: Number(score.toFixed(1)),
+          secondaryScore: timeframe === 'weekly' ? `${score.toFixed(1)} Kg (Minggu Ini)` : `${score.toFixed(1)} Kg Total`,
           isCurrentUser: (currentUser.uid && u.uid === currentUser.uid) ||
                          (currentUser.email && u.email?.toLowerCase() === currentUser.email.toLowerCase()) ||
                          (currentUser.displayName && u.displayName?.toLowerCase() === currentUser.displayName.toLowerCase())
@@ -225,47 +293,18 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       });
       entries.sort((a, b) => b.score - a.score);
     } else if (activeCategory === 'quiz') {
-      const userQuizMap = new Map<string, { completedCount: number; totalScore: number }>();
-      quizProgressList.forEach(p => {
-        if (!p.userId) return;
-        const targetKey = uidToDedupeKey.get(p.userId) || p.userId;
-        const prev = userQuizMap.get(targetKey) || { completedCount: 0, totalScore: 0 };
-        const isDone = Boolean(p.completed || p.quizScore !== undefined || p.claimed);
-        if (!isDone) return;
-
-        const m = allMissions.find(m => m.id === p.missionId);
-        const reward = Number(m?.rewardPoints) || 100;
-
-        let pts = 0;
-        if (p.completed || p.claimed) {
-          pts = reward;
-        } else if (p.quizScore !== undefined) {
-          const rawScore = Number(p.quizScore) || 0;
-          if (rawScore > 0 && rawScore <= 10) {
-            pts = rawScore * 10;
-          } else {
-            pts = rawScore;
-          }
-        } else {
-          pts = reward;
-        }
-
-        userQuizMap.set(targetKey, {
-          completedCount: prev.completedCount + 1,
-          totalScore: prev.totalScore + pts
-        });
-      });
-
       entries = dedupedUsers.map(u => {
         const targetKey = uidToDedupeKey.get(u.uid) || u.uid;
-        const qStats = userQuizMap.get(targetKey) || { completedCount: 0, totalScore: 0 };
+        const qStats = getQuizUserStats(u.uid, targetKey);
         return {
           uid: u.uid,
           displayName: u.displayName || u.email?.split('@')[0] || 'Pemilah',
           email: u.email || '',
           level: u.level || 'Pemula',
           score: qStats.totalScore,
-          secondaryScore: `${qStats.completedCount} Kuis (${qStats.totalScore.toLocaleString('id-ID')} Poin)`,
+          secondaryScore: timeframe === 'weekly'
+            ? `${qStats.completedCount} Kuis (${qStats.totalScore.toLocaleString('id-ID')} Poin)`
+            : `${qStats.completedCount} Kuis Total (${qStats.totalScore.toLocaleString('id-ID')} Poin)`,
           isCurrentUser: (currentUser.uid && u.uid === currentUser.uid) ||
                          (currentUser.email && u.email?.toLowerCase() === currentUser.email.toLowerCase()) ||
                          (currentUser.displayName && u.displayName?.toLowerCase() === currentUser.displayName.toLowerCase())
@@ -275,21 +314,30 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     }
 
     return entries;
-  }, [allUsers, quizProgressList, allMissions, activeCategory, currentUser]);
+  }, [allUsers, quizProgressList, allMissions, activeCategory, currentUser, timeframe, weekBounds]);
 
   // Find current user's rank
   const currentUserRankIndex = leaderboardData.findIndex(e => e.isCurrentUser);
   const currentUserRank = currentUserRankIndex >= 0 ? currentUserRankIndex + 1 : null;
-  const isTop3 = currentUserRank !== null && currentUserRank <= 3;
+  const currentUserEntry = currentUserRankIndex >= 0 ? leaderboardData[currentUserRankIndex] : null;
+  // User hanya dianggap eligible Top 3 jika skor > 0
+  const isTop3 = currentUserRank !== null && currentUserRank <= 3 && (currentUserEntry?.score || 0) > 0;
   const myBadgesCount = (currentUser.badges || []).length;
 
-  // Single-Claim Enforcement: Cek apakah pengguna sudah pernah mengklaim hadiah di kategori ini (hanya boleh 1x klaim per kategori)
+  // Single-Claim Enforcement per Musim Mingguan
+  const currentSeasonClaimKey = `${currentSeasonId}_${activeCategory}`;
+
   const isCategoryAlreadyClaimed = useMemo(() => {
     const claimedList = currentUser.claimedLeaderboardRewards || [];
+    if (timeframe === 'weekly') {
+      // Pada mode mingguan, cek apakah sudah mengklaim hadiah musim minggu ini
+      return claimedList.some(k => k === currentSeasonClaimKey || k.startsWith(`${currentSeasonClaimKey}_`));
+    }
+    // Mode sepanjang waktu (all-time)
     const hasClaimKey = claimedList.some(k => k === activeCategory || k.startsWith(`${activeCategory}_`));
     const hasActiveBadge = (currentUser.badges || []).some(b => b.category === activeCategory);
     return hasClaimKey || hasActiveBadge;
-  }, [currentUser.claimedLeaderboardRewards, currentUser.badges, activeCategory]);
+  }, [currentUser.claimedLeaderboardRewards, currentUser.badges, activeCategory, timeframe, currentSeasonClaimKey]);
 
   // Helper untuk membuka dialog klaim hadiah juara
   const triggerClaim = (rank: BadgeRank) => {
@@ -318,36 +366,27 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         triggerClaim(currentUserRank as BadgeRank);
       }
     }
-  }, [activeCategory, currentUserRank, isTop3, isCategoryAlreadyClaimed, rewardConfig]);
+  }, [activeCategory, currentUserRank, isTop3, isCategoryAlreadyClaimed, rewardConfig, timeframe]);
 
   // Handle Claim
   const handleRewardClaim = async (badge: UserBadge, points: number) => {
-    // Guard ketat: cegah klaim ganda, 1 pengguna hanya boleh klaim 1x per kategori
-    const alreadyClaimed = (currentUser.claimedLeaderboardRewards || []).some(k =>
-      k === badge.category || k.startsWith(`${badge.category}_`)
-    ) || (currentUser.badges || []).some(b => b.category === badge.category);
+    const claimedList = currentUser.claimedLeaderboardRewards || [];
+    const alreadyClaimed = timeframe === 'weekly'
+      ? claimedList.some(k => k === currentSeasonClaimKey || k.startsWith(`${currentSeasonClaimKey}_`))
+      : claimedList.some(k => k === badge.category || k.startsWith(`${badge.category}_`));
 
     if (alreadyClaimed) {
-      console.warn('Hadiah untuk kategori ini sudah pernah diklaim sebelumnya.');
+      console.warn('Hadiah untuk musim/kategori ini sudah pernah diklaim sebelumnya.');
       return;
     }
 
-    const claimKey = `${badge.category}_${badge.rank}`;
+    const claimKey = `${currentSeasonClaimKey}_${badge.rank}`;
     const updatedClaimed = Array.from(new Set([
       ...(currentUser.claimedLeaderboardRewards || []),
+      currentSeasonClaimKey,
       claimKey,
       badge.category
     ]));
-    const existingBadges = currentUser.badges || [];
-    // 1 Kategori hanya 1 gelar/medali aktif: ganti atau timpa medali pada kategori yang sama
-    const updatedBadges = [...existingBadges.filter(b => b.category !== badge.category), badge];
-    const updatedPoints = (currentUser.points || 0) + points;
-
-    const categoryLabels: Record<string, string> = {
-      scanner: 'Scanner Sampah AI',
-      collector: 'Pengumpul Sampah',
-      quiz: 'Si Paling Kuis'
-    };
 
     const todayDate = new Date().toLocaleDateString('id-ID', {
       day: 'numeric',
@@ -355,9 +394,29 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       year: 'numeric'
     });
 
+    const categoryLabels: Record<string, string> = {
+      scanner: 'Scanner Sampah AI',
+      collector: 'Pengumpul Sampah',
+      quiz: 'Si Paling Kuis'
+    };
+
+    // Badge musim mingguan
+    const seasonBadge: UserBadge = {
+      ...badge,
+      id: `badge_${currentSeasonId}_${badge.category}_${badge.rank}`,
+      season: currentSeasonId,
+      seasonLabel: `Musim ${currentSeasonLabel}`,
+      awardedAt: todayDate,
+      awardedTimestamp: Date.now()
+    };
+
+    const existingBadges = currentUser.badges || [];
+    const updatedBadges = [...existingBadges.filter(b => b.category !== badge.category), seasonBadge];
+    const updatedPoints = (currentUser.points || 0) + points;
+
     const newClaimHistoryItem = {
       id: `lb_claim_${Date.now()}`,
-      title: `Hadiah Juara #${badge.rank} (${categoryLabels[badge.category] || 'Papan Peringkat'})`,
+      title: `Hadiah Juara #${badge.rank} (${categoryLabels[badge.category] || 'Papan Peringkat'}) - ${currentSeasonLabel}`,
       points: points,
       date: todayDate,
       status: 'Success' as const,
@@ -367,8 +426,8 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
     const claimNotif = {
       id: 'claim_notif_' + Date.now(),
-      title: `Hadiah Juara #${badge.rank} Diterima!`,
-      message: `Selamat! Anda berhasil mengklaim hadiah posisi Juara #${badge.rank} sebesar +${points.toLocaleString()} NeuroPoints. Medali kehormatan telah aktif di profil Anda!`,
+      title: `Hadiah Juara #${badge.rank} Musim ${currentSeasonLabel} Diterima!`,
+      message: `Selamat! Anda berhasil mengklaim hadiah posisi Juara #${badge.rank} mingguan sebesar +${points.toLocaleString()} NeuroPoints. Medali kehormatan telah aktif di profil Anda!`,
       date: new Date().toLocaleString('id-ID'),
       type: 'success' as const,
       isRead: false
@@ -400,15 +459,17 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           claimedLeaderboardRewards: updatedClaimed
         }, { merge: true });
 
-        // Catat mutasi poin ke koleksi Firestore transactions dengan ID deterministik (1 klaim per kategori per pengguna)
-        const txDocId = `lb_reward_${currentUser.uid}_${badge.category}`;
+        // Catat mutasi poin ke koleksi Firestore transactions dengan ID deterministik per musim
+        const txDocId = `lb_reward_${currentUser.uid}_${currentSeasonId}_${badge.category}`;
         await setDoc(doc(db, 'transactions', txDocId), {
           id: txDocId,
           userUid: currentUser.uid,
           userEmail: currentUser.email || '',
           type: 'leaderboard_reward',
+          season: currentSeasonId,
+          seasonLabel: currentSeasonLabel,
           rank: badge.rank,
-          partnerName: `Hadiah Juara #${badge.rank} Leaderboard`,
+          partnerName: `Hadiah Juara #${badge.rank} (${currentSeasonLabel})`,
           category: badge.category,
           categoryLabel: categoryLabels[badge.category] || 'Papan Peringkat',
           totalPoints: points,
@@ -432,10 +493,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
   const categoryPrizes = rewardConfig[activeCategory] || DEFAULT_REWARDS[activeCategory];
 
-  const isClaimedRank1 = isCategoryAlreadyClaimed || (currentUser.claimedLeaderboardRewards || []).includes(`${activeCategory}_1`);
-  const isClaimedRank2 = isCategoryAlreadyClaimed || (currentUser.claimedLeaderboardRewards || []).includes(`${activeCategory}_2`);
-  const isClaimedRank3 = isCategoryAlreadyClaimed || (currentUser.claimedLeaderboardRewards || []).includes(`${activeCategory}_3`);
-  const isCurrentUserRewardClaimed = isCategoryAlreadyClaimed || (currentUserRank ? (currentUser.claimedLeaderboardRewards || []).includes(`${activeCategory}_${currentUserRank}`) : false);
+  const isClaimedRank1 = isCategoryAlreadyClaimed || (currentUser.claimedLeaderboardRewards || []).includes(`${currentSeasonClaimKey}_1`);
+  const isClaimedRank2 = isCategoryAlreadyClaimed || (currentUser.claimedLeaderboardRewards || []).includes(`${currentSeasonClaimKey}_2`);
+  const isClaimedRank3 = isCategoryAlreadyClaimed || (currentUser.claimedLeaderboardRewards || []).includes(`${currentSeasonClaimKey}_3`);
+  const isCurrentUserRewardClaimed = isCategoryAlreadyClaimed || (currentUserRank ? (currentUser.claimedLeaderboardRewards || []).includes(`${currentSeasonClaimKey}_${currentUserRank}`) : false);
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-emerald-50/50 via-stone-50 to-stone-100/70 text-stone-900 pb-36 relative">
@@ -487,7 +548,60 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         </div>
       </header>
 
-      <div className="max-w-5xl mx-auto px-4 pt-6 space-y-6 relative z-10">
+      <div className="max-w-5xl mx-auto px-4 pt-6 space-y-4 relative z-10">
+        {/* Timeframe Switcher (Musim Minggu Ini vs Sepanjang Waktu) */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-white/95 p-2 sm:p-2.5 rounded-3xl border border-stone-200/80 shadow-xs backdrop-blur-sm gap-2.5">
+          <div className="flex items-center gap-1 p-1 bg-stone-100 rounded-2xl w-full sm:w-auto">
+            <button
+              onClick={() => setTimeframe('weekly')}
+              className={`flex-1 sm:flex-initial py-2 px-3.5 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                timeframe === 'weekly'
+                  ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/25'
+                  : 'text-stone-600 hover:text-stone-900'
+              }`}
+            >
+              <Calendar size={14} />
+              <span>Musim Minggu Ini</span>
+              <span className={`text-[9px] px-2 py-0.5 rounded-full font-bold ml-1 ${
+                timeframe === 'weekly' ? 'bg-emerald-700/80 text-emerald-100' : 'bg-emerald-100 text-emerald-800'
+              }`}>
+                Reset 7 Hari
+              </span>
+            </button>
+            <button
+              onClick={() => setTimeframe('all_time')}
+              className={`flex-1 sm:flex-initial py-2 px-3.5 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                timeframe === 'all_time'
+                  ? 'bg-amber-500 text-stone-950 shadow-md shadow-amber-500/25'
+                  : 'text-stone-600 hover:text-stone-900'
+              }`}
+            >
+              <Crown size={14} />
+              <span>Sepanjang Waktu</span>
+            </button>
+          </div>
+
+          {/* Countdown & Musim Status */}
+          {timeframe === 'weekly' ? (
+            <div className="flex items-center justify-between sm:justify-end gap-2 px-3 py-1.5 bg-emerald-50/90 border border-emerald-200/80 rounded-2xl text-emerald-900 text-xs font-bold">
+              <div className="flex items-center gap-1.5">
+                <Clock size={14} className="text-emerald-600 animate-pulse shrink-0" />
+                <span className="text-[11px] sm:text-xs">
+                  Reset Musim: <strong className="font-black text-emerald-700">{resetCountdown.formattedString}</strong> lagi
+                </span>
+              </div>
+              <span className="text-[10px] text-emerald-600 font-medium hidden md:inline">
+                ({currentSeasonLabel})
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-50/80 border border-amber-200/80 rounded-2xl text-amber-900 text-xs font-bold">
+              <Star size={13} className="text-amber-600" />
+              <span>Rekor Kumulatif Pemilah Sepanjang Masa</span>
+            </div>
+          )}
+        </div>
+
         {/* Category Tabs */}
         <div className="grid grid-cols-3 gap-2 p-1.5 bg-white/90 rounded-2xl border border-stone-200/80 shadow-xs backdrop-blur-sm">
           {[
@@ -520,7 +634,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         {/* Prize Pool Info Card for Top 3 */}
         <div className="bg-gradient-to-r from-amber-50 via-yellow-50/80 to-emerald-50 border-2 border-amber-200/80 rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs relative overflow-hidden">
           <div className="absolute top-0 right-0 w-32 h-32 bg-yellow-300/15 rounded-full blur-2xl pointer-events-none" />
-          
+
           <div className="flex items-center gap-3 relative z-10">
             <div className="w-12 h-12 rounded-2xl bg-amber-400/20 text-amber-700 flex items-center justify-center shrink-0 border border-amber-300/60 shadow-inner">
               <Gift size={24} />
@@ -528,7 +642,9 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             <div>
               <p className="text-[10px] text-amber-800 font-black uppercase tracking-wider flex items-center gap-1">
                 <Sparkles size={12} className="text-amber-500 animate-spin" />
-                <span>Hadiah Musim Ini (Khusus Juara Top 3)</span>
+                <span>
+                  {timeframe === 'weekly' ? `Hadiah Musim Minggu Ini (${currentSeasonLabel})` : 'Hadiah Juara Top 3'}
+                </span>
               </p>
               <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-xs font-black text-stone-800 mt-1">
                 <span className="bg-amber-100 text-amber-900 px-2 py-0.5 rounded-lg border border-amber-300/60">
@@ -553,13 +669,13 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           </button>
         </div>
 
-        {/* Podium Top 3 (Cerak & Bernuansa Emas, Perak, Perunggu) */}
+        {/* Podium Top 3 */}
         <div className="pt-4 pb-2">
           <div className="grid grid-cols-3 gap-2 sm:gap-4 items-end justify-center px-1">
-            
+
             {/* Rank 2 (Silver) */}
             <div className="flex flex-col items-center">
-              {top2 ? (
+              {top2 && top2.score > 0 ? (
                 <>
                   <div
                     onClick={onOpenAchievements}
@@ -595,7 +711,9 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                   )}
                 </>
               ) : (
-                <p className="text-[10px] text-stone-400 italic mb-2">Kosong</p>
+                <div className="text-center py-2">
+                  <p className="text-[10px] text-stone-400 italic">Belum ada skor</p>
+                </div>
               )}
               {/* Podium Bar */}
               <div className="w-full h-24 bg-gradient-to-t from-slate-200 via-slate-100 to-white rounded-t-2xl border-t-4 border-slate-300 flex flex-col items-center justify-center shadow-md mt-2 text-slate-700">
@@ -606,7 +724,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
             {/* Rank 1 (Gold) - Elevated Center */}
             <div className="flex flex-col items-center -mt-6">
-              {top1 ? (
+              {top1 && top1.score > 0 ? (
                 <>
                   <div
                     onClick={onOpenAchievements}
@@ -643,7 +761,9 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                   )}
                 </>
               ) : (
-                <p className="text-[10px] text-stone-400 italic mb-2">Kosong</p>
+                <div className="text-center py-2">
+                  <p className="text-[11px] text-stone-400 italic">Belum ada skor</p>
+                </div>
               )}
               {/* Podium Bar */}
               <div className="w-full h-32 bg-gradient-to-t from-amber-200 via-yellow-100 to-yellow-50 rounded-t-3xl border-t-4 border-yellow-400 flex flex-col items-center justify-center shadow-xl mt-2 ring-2 ring-yellow-300/50 text-stone-900">
@@ -654,7 +774,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
             {/* Rank 3 (Bronze) */}
             <div className="flex flex-col items-center">
-              {top3 ? (
+              {top3 && top3.score > 0 ? (
                 <>
                   <div
                     onClick={onOpenAchievements}
@@ -690,7 +810,9 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                   )}
                 </>
               ) : (
-                <p className="text-[10px] text-stone-400 italic mb-2">Kosong</p>
+                <div className="text-center py-2">
+                  <p className="text-[10px] text-stone-400 italic">Belum ada skor</p>
+                </div>
               )}
               {/* Podium Bar */}
               <div className="w-full h-20 bg-gradient-to-t from-orange-200 via-orange-100 to-white rounded-t-2xl border-t-4 border-amber-500 flex flex-col items-center justify-center shadow-md mt-2 text-amber-900">
@@ -706,12 +828,12 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         <div className="space-y-2.5 pt-2">
           <div className="flex items-center justify-between px-2 text-[11px] font-bold text-stone-500 uppercase tracking-wider">
             <span>Peringkat 4 ke Bawah</span>
-            <span>Skor Capaian</span>
+            <span>Skor Capaian {timeframe === 'weekly' ? '(Minggu Ini)' : ''}</span>
           </div>
 
           {restEntries.length === 0 ? (
             <div className="text-center py-10 bg-white rounded-3xl border border-stone-200/80 text-stone-400 text-xs italic shadow-xs">
-              Belum ada pemilah lain di kategori ini...
+              Belum ada pemilah lain yang memiliki skor di kategori ini...
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -730,22 +852,22 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                       <span className="w-6 text-center text-xs font-black text-stone-400">
                         #{rankNum}
                       </span>
-                      <div className="w-9 h-9 rounded-xl bg-stone-100 border border-stone-200 flex items-center justify-center font-bold text-xs text-stone-700 shrink-0">
+                      <div className="w-9 h-9 rounded-full bg-stone-100 border border-stone-200 flex items-center justify-center font-bold text-xs text-stone-700 shrink-0">
                         {entry.displayName.charAt(0).toUpperCase()}
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <h5 className="font-bold text-xs text-stone-900 truncate">
+                          <p className="font-bold text-xs text-stone-900 truncate">
                             {entry.displayName}
-                          </h5>
+                          </p>
                           {entry.isCurrentUser && (
-                            <span className="text-[9px] font-black text-emerald-800 bg-emerald-200/80 px-2 py-0.2 rounded-md">
+                            <span className="text-[9px] font-black bg-emerald-600 text-white px-1.5 py-0.2 rounded-full">
                               Anda
                             </span>
                           )}
                         </div>
-                        <p className="text-[10px] text-stone-500 font-medium">
-                          Level: {entry.level}
+                        <p className="text-[10px] text-stone-400 font-medium">
+                          {entry.level}
                         </p>
                       </div>
                     </div>
@@ -772,19 +894,20 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             </div>
             <div className="min-w-0">
               <p className="text-[10px] text-stone-500 font-bold uppercase tracking-wider">
-                Posisi Anda Saat Ini
+                Posisi Anda Saat Ini {timeframe === 'weekly' ? '(Minggu Ini)' : '(Sepanjang Masa)'}
               </p>
               <h5 className="font-bold text-xs text-stone-900 truncate">
                 {currentUserRank
-                  ? currentUserRank <= 3
+                  ? isTop3
                     ? `🎉 Anda di Top 3 (${currentUserRank === 1 ? 'Juara 1 Emas' : currentUserRank === 2 ? 'Juara 2 Perak' : 'Juara 3 Perunggu'})!`
                     : `Peringkat #${currentUserRank} dari ${leaderboardData.length} Pemilah`
-                  : 'Belum tercatat aktivitas'}
+                  : 'Belum tercatat aktivitas di periode ini'}
               </h5>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {/* Tombol Klaim Hadiah Utama jika user ada di Top 3 */}
             {isTop3 && currentUserRank ? (
               isCurrentUserRewardClaimed ? (
                 <button
@@ -793,7 +916,11 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                   className="py-2.5 px-4 bg-stone-100 text-stone-500 font-bold text-xs rounded-xl border border-stone-200 cursor-not-allowed flex items-center gap-1.5 opacity-90 shadow-xs"
                 >
                   <CheckCircle2 size={15} className="text-emerald-500" />
-                  <span>Hadiah Juara #{currentUserRank} Sudah Diklaim</span>
+                  <span>
+                    {timeframe === 'weekly'
+                      ? `Hadiah Juara #${currentUserRank} Minggu Ini Sudah Diklaim`
+                      : `Hadiah Juara #${currentUserRank} Sudah Diklaim`}
+                  </span>
                 </button>
               ) : (
                 <button

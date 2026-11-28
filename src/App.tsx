@@ -99,6 +99,7 @@ import { DailyMissions } from './components/DailyMissions';
 import UserQR from './components/UserQR';
 import PartnerOnboarding from './components/PartnerOnboarding';
 import PartnerSelfSubmit from './components/PartnerSelfSubmit';
+import InstitutionRegisterModal from './components/institution/InstitutionRegisterModal';
 import PartnerDashboard from './components/PartnerDashboard';
 import PartnerTransactionSubmit from './components/PartnerTransactionSubmit';
 import UserDepositSubmit from './components/UserDepositSubmit';
@@ -149,6 +150,7 @@ interface ScanHistoryItem {
   name: string;
   category: string;
   date: string;
+  timestamp?: number;
   impact: { co2: number; water: number; energy: number };
   image?: string;
   photoUrl?: string;
@@ -2788,75 +2790,81 @@ const NotificationModal = ({
   );
 };
 
-const LoginScreen = ({ onGoogleLogin, onAdminLogin, onSuperAdminLogin, onInstAdminLogin, onInstAdminRegister, onPartnerLogin }: { onGoogleLogin: () => void, onAdminLogin: (u: string, p: string) => void, onSuperAdminLogin: (email: string, password: string) => void, onInstAdminLogin: (email: string, password: string) => void, onInstAdminRegister: (email: string, password: string, name: string, type: string, address: string, phone: string) => Promise<boolean>, onPartnerLogin: (email: string, password: string) => void }) => {
-  // ── State untuk setiap form ──
-  const [openForm, setOpenForm] = useState<'none' | 'partner' | 'admin' | 'super_admin' | 'inst_admin'>('none');
-  const [instMode, setInstMode] = useState<'login' | 'register'>('login');
-
-  // Partner
-  const [partnerEmail, setPartnerEmail] = useState('');
-  const [partnerPassword, setPartnerPassword] = useState('');
-
-  // Admin
-  const [adminUsername, setAdminUsername] = useState('');
-  const [adminPassword, setAdminPassword] = useState('');
-
-  // Super Admin
-  const [superEmail, setSuperEmail] = useState('');
-  const [superPassword, setSuperPassword] = useState('');
-
-  // Institution Admin
-  const [instEmail, setInstEmail] = useState('');
-  const [instPassword, setInstPassword] = useState('');
-  const [instName, setInstName] = useState('');
-  const [instType, setInstType] = useState('school');
-  const [instAddress, setInstAddress] = useState('');
-  const [instPhone, setInstPhone] = useState('');
-
-  // Shared
+const LoginScreen = ({
+  onGoogleLogin,
+  onStaffLogin,
+  onOpenPartnerRegister,
+  onOpenInstRegister
+}: {
+  onGoogleLogin: () => void;
+  onStaffLogin: (identifier: string, pass: string) => Promise<boolean>;
+  onOpenPartnerRegister: () => void;
+  onOpenInstRegister: () => void;
+}) => {
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
-  // Partner self-submit & set-password
-  const [showPartnerSelfSubmit, setShowPartnerSelfSubmit] = useState(false);
+  // Modals
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [showSetPasswordModal, setShowSetPasswordModal] = useState(false);
   const [setPasswordEmail, setSetPasswordEmail] = useState('');
   const [setPasswordValue, setSetPasswordValue] = useState('');
   const [setPasswordConfirm, setSetPasswordConfirm] = useState('');
 
-  // Forgot password & register success
-  const [showForgotPassword, setShowForgotPassword] = useState(false);
-  const [showRegisterSuccess, setShowRegisterSuccess] = useState(false);
-  const [registeredInstName, setRegisteredInstName] = useState('');
-
-  const inputClass = 'w-full bg-stone-800/60 text-white px-5 py-4 rounded-2xl outline-none focus:ring-2 border border-stone-700 placeholder:text-stone-500 transition-all';
-
-  const toggleForm = (form: typeof openForm) => {
-    setOpenForm(prev => prev === form ? 'none' : form);
-    setShowPassword(false);
-  };
+  const inputClass =
+    'w-full bg-stone-800/70 text-white px-5 py-4 rounded-2xl outline-none focus:ring-2 focus:ring-emerald-500 border border-stone-700/80 placeholder:text-stone-500 text-sm transition-all';
 
   const handleSetPassword = async () => {
     if (!setPasswordEmail.trim() || !setPasswordValue || !setPasswordConfirm) {
-      alert('Semua field harus diisi!'); return;
+      alert('Semua field harus diisi!');
+      return;
     }
     if (setPasswordValue !== setPasswordConfirm) {
-      alert('Password dan konfirmasi password tidak cocok!'); return;
+      alert('Password dan konfirmasi password tidak cocok!');
+      return;
     }
     if (setPasswordValue.length < 6) {
-      alert('Password minimal 6 karakter!'); return;
+      alert('Password minimal 6 karakter!');
+      return;
     }
     try {
       const q = query(collection(db, 'partners'), where('email', '==', setPasswordEmail.trim()));
       const snap = await getDocs(q);
-      if (snap.empty) { alert('Akun partner tidak ditemukan!'); return; }
+      if (snap.empty) {
+        alert('Akun partner tidak ditemukan!');
+        return;
+      }
       const partnerDoc = snap.docs[0];
       if (partnerDoc.data().password) {
-        alert('Akun ini sudah memiliki password. Silakan login langsung.'); setShowSetPasswordModal(false); return;
+        alert('Akun ini sudah memiliki password. Silakan login langsung.');
+        setShowSetPasswordModal(false);
+        return;
       }
       await updateDoc(doc(db, 'partners', partnerDoc.id), { password: setPasswordValue });
       alert('Password berhasil diatur! Silakan login.');
-      setShowSetPasswordModal(false); setSetPasswordEmail(''); setSetPasswordValue(''); setSetPasswordConfirm('');
-    } catch (e) { alert('Gagal mengatur password.'); }
+      setShowSetPasswordModal(false);
+      setSetPasswordEmail('');
+      setSetPasswordValue('');
+      setSetPasswordConfirm('');
+    } catch (e) {
+      alert('Gagal mengatur password.');
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!identifier.trim() || !password) {
+      alert('Silakan masukkan Email / Username dan Password!');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await onStaffLogin(identifier.trim(), password);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -2876,7 +2884,6 @@ const LoginScreen = ({ onGoogleLogin, onAdminLogin, onSuperAdminLogin, onInstAdm
       <div className="relative z-10 w-full max-w-md flex flex-col items-center py-8">
         {/* Logo */}
         <div className="relative mb-6 group">
-          {/* Subtle soft dark & green glow behind the emblem */}
           <div className="absolute inset-0 rounded-full bg-emerald-500/20 blur-2xl scale-110 pointer-events-none" />
           <img
             src="/logo_NeuroCycle.png"
@@ -2899,456 +2906,251 @@ const LoginScreen = ({ onGoogleLogin, onAdminLogin, onSuperAdminLogin, onInstAdm
           Lanjutkan dengan Google
         </button>
 
-        <div className="w-full flex items-center gap-3 my-3">
+        <div className="w-full flex items-center gap-3 my-4">
           <div className="flex-1 h-px bg-stone-700/60" />
-          <span className="text-[10px] font-black text-stone-600 uppercase tracking-widest">atau login sebagai</span>
+          <span className="text-[10px] font-black text-stone-500 uppercase tracking-widest text-center px-1">
+            atau login sebagai pengelola
+          </span>
           <div className="flex-1 h-px bg-stone-700/60" />
         </div>
 
-        <div className="w-full space-y-2">
-          {/* ── PARTNER ── */}
-          <div className="w-full">
-            <button
-              onClick={() => toggleForm('partner')}
-              className={`w-full py-4 px-6 rounded-2xl font-bold flex items-center justify-between transition-all active:scale-[0.98] ${
-                openForm === 'partner'
-                  ? 'bg-teal-600 text-white shadow-lg shadow-teal-900/30'
-                  : 'bg-stone-800/70 text-stone-300 border border-stone-700 hover:border-teal-600/50 hover:text-white'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-                <span>Login sebagai Partner</span>
-              </div>
-              <svg className={`w-4 h-4 transition-transform ${openForm === 'partner' ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7"/></svg>
-            </button>
-
-            <AnimatePresence>
-              {openForm === 'partner' && (
-                <motion.div
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
-                  className="overflow-hidden"
-                >
-                  <div className="pt-3 space-y-3">
-                    <input
-                      type="email"
-                      placeholder="Partner Email"
-                      value={partnerEmail}
-                      onChange={(e) => setPartnerEmail(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && onPartnerLogin(partnerEmail, partnerPassword)}
-                      className={`${inputClass} focus:ring-teal-500`}
-                    />
-                    <div className="relative">
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        placeholder="Partner Password"
-                        value={partnerPassword}
-                        onChange={(e) => setPartnerPassword(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && onPartnerLogin(partnerEmail, partnerPassword)}
-                        className={`${inputClass} focus:ring-teal-500 pr-12`}
-                      />
-                      <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-4 top-1/2 -translate-y-1/2 text-stone-500 hover:text-stone-300">
-                        {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                      </button>
-                    </div>
-                    <button
-                      onClick={() => onPartnerLogin(partnerEmail, partnerPassword)}
-                      className="w-full bg-teal-600 text-white font-bold py-4 rounded-2xl hover:bg-teal-700 shadow-lg shadow-teal-900/20 active:scale-95 transition-all"
-                    >
-                      Masuk sebagai Partner
-                    </button>
-                    <div className="flex items-center justify-between pt-1">
-                      <button onClick={() => setShowPartnerSelfSubmit(true)} className="text-teal-400 text-xs font-bold uppercase tracking-widest hover:text-teal-300 transition-colors">
-                        Daftar Partner Baru
-                      </button>
-                      <button onClick={() => setShowSetPasswordModal(true)} className="text-stone-500 text-xs font-bold uppercase tracking-widest hover:text-stone-300 transition-colors">
-                        Atur Password
-                      </button>
-                    </div>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-
-          {/* ── ADMIN ── */}
-          <div className="w-full">
-            <button
-              onClick={() => toggleForm('admin')}
-              className={`w-full py-4 px-6 rounded-2xl font-bold flex items-center justify-between transition-all active:scale-[0.98] ${
-                openForm === 'admin'
-                  ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/30'
-                  : 'bg-stone-800/70 text-stone-300 border border-stone-700 hover:border-emerald-600/50 hover:text-white'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <ShieldAlert size={18} />
-                <span>Login sebagai Admin</span>
-              </div>
-              <svg className={`w-4 h-4 transition-transform ${openForm === 'admin' ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7"/></svg>
-            </button>
-
-            <AnimatePresence>
-              {openForm === 'admin' && (
-                <motion.div
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
-                  className="overflow-hidden"
-                >
-                  <div className="pt-3 space-y-3">
-                    <input
-                      type="text"
-                      placeholder="Admin Username"
-                      value={adminUsername}
-                      onChange={(e) => setAdminUsername(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && onAdminLogin(adminUsername, adminPassword)}
-                      className={`${inputClass} focus:ring-emerald-500`}
-                    />
-                    <div className="relative">
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        placeholder="Admin Password"
-                        value={adminPassword}
-                        onChange={(e) => setAdminPassword(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && onAdminLogin(adminUsername, adminPassword)}
-                        className={`${inputClass} focus:ring-emerald-500 pr-12`}
-                      />
-                      <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-4 top-1/2 -translate-y-1/2 text-stone-500 hover:text-stone-300">
-                        {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                      </button>
-                    </div>
-                    <button
-                      onClick={() => onAdminLogin(adminUsername, adminPassword)}
-                      className="w-full bg-emerald-600 text-white font-bold py-4 rounded-2xl hover:bg-emerald-700 shadow-lg shadow-emerald-900/20 active:scale-95 transition-all"
-                    >
-                      Masuk sebagai Admin
-                    </button>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-
-          {/* ── SUPER ADMIN ── */}
-          <div className="w-full">
-            <button
-              onClick={() => toggleForm('super_admin')}
-              className={`w-full py-4 px-6 rounded-2xl font-bold flex items-center justify-between transition-all active:scale-[0.98] ${
-                openForm === 'super_admin'
-                  ? 'bg-amber-600 text-white shadow-lg shadow-amber-900/30'
-                  : 'bg-stone-800/70 text-stone-300 border border-stone-700 hover:border-amber-600/50 hover:text-white'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <Award size={18} />
-                <span>Login sebagai Super Admin</span>
-              </div>
-              <svg className={`w-4 h-4 transition-transform ${openForm === 'super_admin' ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7"/></svg>
-            </button>
-
-            <AnimatePresence>
-              {openForm === 'super_admin' && (
-                <motion.div
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
-                  className="overflow-hidden"
-                >
-                  <div className="pt-3 space-y-3">
-                    <input
-                      type="email"
-                      placeholder="Super Admin Email"
-                      value={superEmail}
-                      onChange={(e) => setSuperEmail(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && onSuperAdminLogin(superEmail, superPassword)}
-                      className={`${inputClass} focus:ring-amber-500`}
-                    />
-                    <div className="relative">
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        placeholder="Super Admin Password"
-                        value={superPassword}
-                        onChange={(e) => setSuperPassword(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && onSuperAdminLogin(superEmail, superPassword)}
-                        className={`${inputClass} focus:ring-amber-500 pr-12`}
-                      />
-                      <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-4 top-1/2 -translate-y-1/2 text-stone-500 hover:text-stone-300">
-                        {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                      </button>
-                    </div>
-                    <button
-                      onClick={() => onSuperAdminLogin(superEmail, superPassword)}
-                      className="w-full bg-amber-600 text-white font-bold py-4 rounded-2xl hover:bg-amber-700 shadow-lg shadow-amber-900/20 active:scale-95 transition-all"
-                    >
-                      Masuk sebagai Super Admin
-                    </button>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-
-          {/* ── INSTITUTION ADMIN ── */}
-          <div className="w-full">
-            <button
-              onClick={() => toggleForm('inst_admin')}
-              className={`w-full py-4 px-6 rounded-2xl font-bold flex items-center justify-between transition-all active:scale-[0.98] ${
-                openForm === 'inst_admin'
-                  ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/30'
-                  : 'bg-stone-800/70 text-stone-300 border border-stone-700 hover:border-blue-600/50 hover:text-white'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <Building2 size={18} />
-                <span>Login sebagai Institution Admin</span>
-              </div>
-              <svg className={`w-4 h-4 transition-transform ${openForm === 'inst_admin' ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7"/></svg>
-            </button>
-
-            <AnimatePresence>
-              {openForm === 'inst_admin' && (
-                <motion.div
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
-                  className="overflow-hidden"
-                >
-                  <div className="pt-3">
-                    {/* Login / Daftar toggle */}
-                    <div className="flex gap-2 mb-4">
-                      <button
-                        onClick={() => setInstMode('login')}
-                        className={`flex-1 py-2.5 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${
-                          instMode === 'login' ? 'bg-blue-600 text-white shadow-lg' : 'bg-stone-800 text-stone-500 hover:text-stone-300 border border-stone-700'
-                        }`}
-                      >Login</button>
-                      <button
-                        onClick={() => setInstMode('register')}
-                        className={`flex-1 py-2.5 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${
-                          instMode === 'register' ? 'bg-blue-600 text-white shadow-lg' : 'bg-stone-800 text-stone-500 hover:text-stone-300 border border-stone-700'
-                        }`}
-                      >Daftar</button>
-                    </div>
-
-                    {instMode === 'login' ? (
-                      <div className="space-y-3">
-                        <input
-                          type="email"
-                          placeholder="Institution Admin Email"
-                          value={instEmail}
-                          onChange={(e) => setInstEmail(e.target.value)}
-                          onKeyDown={(e) => e.key === 'Enter' && onInstAdminLogin(instEmail, instPassword)}
-                          className={`${inputClass} focus:ring-blue-500`}
-                        />
-                        <div className="relative">
-                          <input
-                            type={showPassword ? 'text' : 'password'}
-                            placeholder="Institution Admin Password"
-                            value={instPassword}
-                            onChange={(e) => setInstPassword(e.target.value)}
-                            onKeyDown={(e) => e.key === 'Enter' && onInstAdminLogin(instEmail, instPassword)}
-                            className={`${inputClass} focus:ring-blue-500 pr-12`}
-                          />
-                          <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-4 top-1/2 -translate-y-1/2 text-stone-500 hover:text-stone-300">
-                            {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                          </button>
-                        </div>
-                        <button
-                          onClick={() => onInstAdminLogin(instEmail, instPassword)}
-                          className="w-full bg-blue-600 text-white font-bold py-4 rounded-2xl hover:bg-blue-700 shadow-lg shadow-blue-900/20 active:scale-95 transition-all"
-                        >
-                          Masuk sebagai Institution Admin
-                        </button>
-                        <button type="button" onClick={() => setShowForgotPassword(true)} className="w-full py-2 text-stone-500 text-xs font-bold uppercase tracking-widest hover:text-stone-300 transition-colors">
-                          Lupa Password?
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="space-y-3 max-h-[55vh] overflow-y-auto pr-1">
-                        <div>
-                          <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1 block">Nama Institusi *</label>
-                          <input type="text" placeholder="contoh: SDN Sukamaju" value={instName} onChange={(e) => setInstName(e.target.value)} className={`${inputClass} focus:ring-blue-500`} />
-                        </div>
-                        <div>
-                          <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1 block">Tipe Institusi *</label>
-                          <select value={instType} onChange={(e) => setInstType(e.target.value)} className={`${inputClass} focus:ring-blue-500`}>
-                            <option value="school">Sekolah</option>
-                            <option value="company">Perusahaan</option>
-                            <option value="government">Instansi Pemerintah</option>
-                            <option value="community">Komunitas</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1 block">Email Institusi *</label>
-                          <input type="email" placeholder="admin@institusi.com" value={instEmail} onChange={(e) => setInstEmail(e.target.value)} className={`${inputClass} focus:ring-blue-500`} />
-                        </div>
-                        <div>
-                          <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1 block">No. Telepon</label>
-                          <input type="text" placeholder="08123456789" value={instPhone} onChange={(e) => setInstPhone(e.target.value)} className={`${inputClass} focus:ring-blue-500`} />
-                        </div>
-                        <div>
-                          <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1 block">Alamat Institusi *</label>
-                          <textarea placeholder="Alamat lengkap institusi" value={instAddress} onChange={(e) => setInstAddress(e.target.value)} rows={3} className={`${inputClass} focus:ring-blue-500 resize-none`} />
-                        </div>
-                        <div>
-                          <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1 block">Password Login *</label>
-                          <div className="relative">
-                            <input type={showPassword ? 'text' : 'password'} placeholder="Buat password untuk login" value={instPassword} onChange={(e) => setInstPassword(e.target.value)} className={`${inputClass} focus:ring-blue-500 pr-12`} />
-                            <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-4 top-1/2 -translate-y-1/2 text-stone-500 hover:text-stone-300">
-                              {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                            </button>
-                          </div>
-                        </div>
-                        <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-3">
-                          <p className="text-[10px] text-amber-400 leading-relaxed">⚠️ Data Anda akan diverifikasi Super Admin. Setelah disetujui, Anda dapat login.</p>
-                        </div>
-                        <button
-                          onClick={async () => {
-                            const success = await onInstAdminRegister(instEmail, instPassword, instName, instType, instAddress, instPhone);
-                            if (success) {
-                              setRegisteredInstName(instName);
-                              setInstEmail(''); setInstPassword(''); setInstName(''); setInstType('school'); setInstAddress(''); setInstPhone('');
-                              setInstMode('login');
-                              setShowRegisterSuccess(true);
-                            }
-                          }}
-                          className="w-full bg-blue-600 text-white font-bold py-4 rounded-2xl hover:bg-blue-700 shadow-lg shadow-blue-900/20 active:scale-95 transition-all"
-                        >
-                          Daftar sebagai Institution Admin
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        </div>
-
-        {/* ── MODALS ── */}
-
-        {/* Forgot Password */}
-        <AnimatePresence>
-          {showForgotPassword && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              className="fixed inset-0 bg-black/60 backdrop-blur-sm z-70 flex items-center justify-center p-6"
-              onClick={() => setShowForgotPassword(false)}
-            >
-              <motion.div initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 20, opacity: 0 }}
-                className="bg-white rounded-[32px] p-6 w-full max-w-sm shadow-2xl"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-lg font-display font-black text-stone-900">Lupa Password?</h3>
-                  <button onClick={() => setShowForgotPassword(false)} className="p-2 hover:bg-stone-100 rounded-xl"><X size={20} className="text-stone-600" /></button>
-                </div>
-                <p className="text-xs text-stone-500 mb-4">Hubungi Super Admin untuk mereset password Institution Admin Anda.</p>
-                <div className="bg-stone-50 p-4 rounded-2xl border border-stone-100 mb-4">
-                  <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1">Email Super Admin</p>
-                  <p className="text-sm font-bold text-stone-800">superadmin@neurocycle.id</p>
-                </div>
-                <button onClick={() => setShowForgotPassword(false)} className="w-full bg-blue-600 text-white font-bold py-3 rounded-2xl hover:bg-blue-700 transition-all">Mengerti</button>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Partner Self-Submit */}
-        <AnimatePresence>
-          {showPartnerSelfSubmit && (
-            <PartnerSelfSubmit
-              onClose={() => setShowPartnerSelfSubmit(false)}
-              onSuccess={() => setShowPartnerSelfSubmit(false)}
+        {/* ── FORM LOGIN TUNGGAL PENGELOLA (ADMIN / SUPER ADMIN / PARTNER / INSTITUSI) ── */}
+        <form onSubmit={handleSubmit} className="w-full space-y-3.5">
+          <div>
+            <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1.5 block">
+              Email atau Username Pengelola
+            </label>
+            <input
+              type="text"
+              placeholder="Email Partner / Institusi / Admin"
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              className={inputClass}
+              autoComplete="username"
+              required
             />
-          )}
-        </AnimatePresence>
+          </div>
 
-        {/* Register Success */}
-        <AnimatePresence>
-          {showRegisterSuccess && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              className="fixed inset-0 bg-black/70 backdrop-blur-sm z-70 flex items-center justify-center p-6"
-            >
-              <motion.div initial={{ scale: 0.8, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.8, opacity: 0 }}
-                className="bg-white rounded-[32px] p-8 w-full max-w-sm shadow-2xl text-center"
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest">
+                Password
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowForgotPassword(true)}
+                className="text-[10px] text-stone-500 hover:text-stone-300 font-bold uppercase tracking-wider transition-colors"
               >
-                <div className="w-20 h-20 bg-emerald-100 rounded-full flex items-center justify-center mx-auto mb-5">
-                  <svg className="w-10 h-10 text-emerald-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                  </svg>
-                </div>
-                <h3 className="text-xl font-display font-black text-stone-900 mb-2">Pendaftaran Berhasil!</h3>
-                <p className="text-stone-500 text-sm mb-5 leading-relaxed">
-                  Data institusi <span className="font-bold text-stone-800">"{registeredInstName}"</span> telah diterima sistem.
-                </p>
-                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-left mb-5 space-y-2">
-                  <div className="flex items-start gap-2">
-                    <span className="text-amber-500 mt-0.5">⏳</span>
-                    <p className="text-xs text-amber-800 font-medium leading-relaxed">Mohon tunggu persetujuan <strong>Super Admin</strong>. Biasanya 1×24 jam kerja.</p>
-                  </div>
-                  <div className="flex items-start gap-2">
-                    <span className="text-blue-500 mt-0.5">📧</span>
-                    <p className="text-xs text-blue-800 font-medium leading-relaxed">Setelah disetujui, login menggunakan email & password yang didaftarkan.</p>
-                  </div>
-                  <div className="flex items-start gap-2">
-                    <span className="text-emerald-500 mt-0.5">🔔</span>
-                    <p className="text-xs text-emerald-800 font-medium leading-relaxed">Notifikasi dikirim ketika status pendaftaran diperbarui.</p>
-                  </div>
-                </div>
-                <button onClick={() => setShowRegisterSuccess(false)} className="w-full bg-blue-600 text-white font-bold py-3.5 rounded-2xl hover:bg-blue-700 transition-all active:scale-95">
-                  Mengerti, Saya Akan Menunggu
-                </button>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Set Password (Partner Lama) */}
-        <AnimatePresence>
-          {showSetPasswordModal && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              className="fixed inset-0 bg-black/60 backdrop-blur-sm z-70 flex items-center justify-center p-6"
-              onClick={() => setShowSetPasswordModal(false)}
-            >
-              <motion.div initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 20, opacity: 0 }}
-                className="bg-white rounded-[32px] p-6 w-full max-w-sm shadow-2xl"
-                onClick={(e) => e.stopPropagation()}
+                Lupa Password?
+              </button>
+            </div>
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                placeholder="Masukkan password akun"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className={`${inputClass} pr-12`}
+                autoComplete="current-password"
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                className="absolute right-4 top-1/2 -translate-y-1/2 text-stone-500 hover:text-stone-300"
               >
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-lg font-display font-black text-stone-900">Atur Password Partner</h3>
-                  <button onClick={() => setShowSetPasswordModal(false)} className="p-2 hover:bg-stone-100 rounded-xl"><X size={20} className="text-stone-600" /></button>
-                </div>
-                <p className="text-xs text-stone-500 mb-4">Untuk partner lama yang belum memiliki password.</p>
-                <div className="space-y-4">
-                  <div>
-                    <label className="text-xs font-bold text-stone-700 mb-1.5 block">Email Partner</label>
-                    <input type="email" placeholder="contoh: partner@mail.com" value={setPasswordEmail} onChange={(e) => setSetPasswordEmail(e.target.value)} className="w-full bg-white px-4 py-3.5 rounded-2xl border border-stone-200 outline-none focus:ring-2 focus:ring-teal-500 text-sm text-stone-900 placeholder:text-stone-400" />
-                  </div>
-                  <div>
-                    <label className="text-xs font-bold text-stone-700 mb-1.5 block">Password Baru</label>
-                    <input type="password" placeholder="Minimal 6 karakter" value={setPasswordValue} onChange={(e) => setSetPasswordValue(e.target.value)} className="w-full bg-white px-4 py-3.5 rounded-2xl border border-stone-200 outline-none focus:ring-2 focus:ring-teal-500 text-sm text-stone-900 placeholder:text-stone-400" />
-                  </div>
-                  <div>
-                    <label className="text-xs font-bold text-stone-700 mb-1.5 block">Konfirmasi Password</label>
-                    <input type="password" placeholder="Ulangi password baru" value={setPasswordConfirm} onChange={(e) => setSetPasswordConfirm(e.target.value)} className="w-full bg-white px-4 py-3.5 rounded-2xl border border-stone-200 outline-none focus:ring-2 focus:ring-teal-500 text-sm text-stone-900 placeholder:text-stone-400" />
-                  </div>
-                  <button onClick={handleSetPassword} className="w-full py-3.5 bg-teal-600 text-white rounded-2xl font-bold hover:bg-teal-700 transition-all mt-2">Simpan Password</button>
-                </div>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
+          </div>
 
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 text-white font-bold py-4 rounded-2xl hover:brightness-110 shadow-lg shadow-emerald-950/40 active:scale-98 transition-all flex items-center justify-center gap-2 mt-2"
+          >
+            {submitting ? (
+              <>
+                <Loader2 size={18} className="animate-spin" />
+                <span>Memverifikasi Akun...</span>
+              </>
+            ) : (
+              <span>Masuk sebagai Pengelola</span>
+            )}
+          </button>
+
+          <div className="flex items-center justify-center pt-1">
+            <button
+              type="button"
+              onClick={() => setShowSetPasswordModal(true)}
+              className="text-stone-500 text-[11px] font-bold uppercase tracking-wider hover:text-teal-400 transition-colors"
+            >
+              Atur Password Partner Baru?
+            </button>
+          </div>
+        </form>
+
+        {/* ── KEMITRAAN CALLOUT (MODAL TRIGGER) ── */}
+        <div className="w-full mt-6 p-4 rounded-2xl bg-stone-800/40 border border-stone-800/80 text-center">
+          <p className="text-xs text-stone-400 mb-2.5">Ingin bergabung ke ekosistem NeuroCycle?</p>
+          <div className="flex items-center justify-center gap-3 text-xs font-bold uppercase tracking-wider">
+            <button
+              type="button"
+              onClick={onOpenPartnerRegister}
+              className="text-teal-400 hover:text-teal-300 transition-colors py-1 px-2.5 rounded-lg hover:bg-teal-950/40"
+            >
+              Daftar Bank Sampah
+            </button>
+            <span className="text-stone-600">•</span>
+            <button
+              type="button"
+              onClick={onOpenInstRegister}
+              className="text-blue-400 hover:text-blue-300 transition-colors py-1 px-2.5 rounded-lg hover:bg-blue-950/40"
+            >
+              Daftar Institusi
+            </button>
+          </div>
+        </div>
       </div>
+
+      {/* ── MODALS ── */}
+      {/* Forgot Password */}
+      <AnimatePresence>
+        {showForgotPassword && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-70 flex items-center justify-center p-6"
+            onClick={() => setShowForgotPassword(false)}
+          >
+            <motion.div
+              initial={{ y: 20, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 20, opacity: 0 }}
+              className="bg-white rounded-[32px] p-6 w-full max-w-sm shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-lg font-display font-black text-stone-900">Bantuan Password</h3>
+                <button
+                  onClick={() => setShowForgotPassword(false)}
+                  className="p-2 hover:bg-stone-100 rounded-xl"
+                >
+                  <X size={20} className="text-stone-600" />
+                </button>
+              </div>
+              <p className="text-xs text-stone-500 mb-4">
+                Hubungi Super Admin untuk mereset password akun pengelola Anda.
+              </p>
+              <div className="bg-stone-50 p-4 rounded-2xl border border-stone-100 mb-4">
+                <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1">
+                  Email Super Admin
+                </p>
+                <p className="text-sm font-bold text-stone-800">superadmin@neurocycle.id</p>
+              </div>
+              <button
+                onClick={() => setShowForgotPassword(false)}
+                className="w-full bg-emerald-600 text-white font-bold py-3 rounded-2xl hover:bg-emerald-700 transition-all"
+              >
+                Mengerti
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Set Password Partner */}
+      <AnimatePresence>
+        {showSetPasswordModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-70 flex items-center justify-center p-6"
+            onClick={() => setShowSetPasswordModal(false)}
+          >
+            <motion.div
+              initial={{ y: 20, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 20, opacity: 0 }}
+              className="bg-white rounded-[32px] p-6 w-full max-w-sm shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-lg font-display font-black text-stone-900">Atur Password Partner</h3>
+                <button
+                  onClick={() => setShowSetPasswordModal(false)}
+                  className="p-2 hover:bg-stone-100 rounded-xl"
+                >
+                  <X size={20} className="text-stone-600" />
+                </button>
+              </div>
+              <p className="text-xs text-stone-500 mb-4">Untuk partner yang belum memiliki password.</p>
+              <div className="space-y-4">
+                <div>
+                  <label className="text-xs font-bold text-stone-700 mb-1.5 block">Email Partner</label>
+                  <input
+                    type="email"
+                    placeholder="email@partnersampah.com"
+                    value={setPasswordEmail}
+                    onChange={(e) => setSetPasswordEmail(e.target.value)}
+                    className="w-full bg-stone-50 border border-stone-200 text-stone-900 px-4 py-3 rounded-xl text-sm outline-none focus:ring-2 focus:ring-teal-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-stone-700 mb-1.5 block">Password Baru</label>
+                  <input
+                    type="password"
+                    placeholder="Minimal 6 karakter"
+                    value={setPasswordValue}
+                    onChange={(e) => setSetPasswordValue(e.target.value)}
+                    className="w-full bg-stone-50 border border-stone-200 text-stone-900 px-4 py-3 rounded-xl text-sm outline-none focus:ring-2 focus:ring-teal-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-stone-700 mb-1.5 block">Konfirmasi Password Baru</label>
+                  <input
+                    type="password"
+                    placeholder="Ulangi password baru"
+                    value={setPasswordConfirm}
+                    onChange={(e) => setSetPasswordConfirm(e.target.value)}
+                    className="w-full bg-stone-50 border border-stone-200 text-stone-900 px-4 py-3 rounded-xl text-sm outline-none focus:ring-2 focus:ring-teal-500"
+                  />
+                </div>
+                <button
+                  onClick={handleSetPassword}
+                  className="w-full bg-teal-600 text-white font-bold py-3.5 rounded-2xl hover:bg-teal-700 transition-all shadow-lg shadow-teal-900/20 active:scale-95"
+                >
+                  Simpan Password
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </motion.div>
   );
 };
 
 const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
-  const [activeTab, setActiveTab] = useState<'users' | 'deposits' | 'claims' | 'activity' | 'partner_activity' | 'missions' | 'articles' | 'mission_activity' | 'partners' | 'flagged_txs' | 'rewards' | 'error_logs'>('users');
+  const [activeTab, setActiveTab] = useState<
+    | 'users'
+    | 'deposits'
+    | 'claims'
+    | 'activity'
+    | 'partner_activity'
+    | 'missions'
+    | 'articles'
+    | 'mission_activity'
+    | 'partners'
+    | 'flagged_txs'
+    | 'rewards'
+    | 'error_logs'
+    | 'institutions'
+    | 'leaderboard_rewards'
+  >('users');
+  const [instSearch, setInstSearch] = useState('');
   const [users, setUsers] = useState<UserData[]>([]);
   const [partners, setPartners] = useState<any[]>([]);
   const [transactions, setTransactions] = useState<any[]>([]);
@@ -4331,10 +4133,11 @@ const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
             },
             {
               id: 'users',
-              label: 'Pengguna & Mitra',
+              label: 'Pengguna & Lembaga',
               icon: User,
               tabs: [
                 { id: 'users', label: 'Daftar User', icon: User },
+                { id: 'institutions', label: 'Institusi & Sekolah', icon: Building2, badge: institutions.filter(i => i.approvalStatus === 'pending').length },
                 { id: 'partners', label: 'Verifikasi Partner', icon: Recycle, badge: partners.filter(p => p.status === 'pending').length },
               ]
             },
@@ -4346,6 +4149,7 @@ const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
                 { id: 'missions', label: 'Kelola Misi', icon: Sparkles },
                 { id: 'articles', label: 'Artikel Edukasi', icon: BookOpen },
                 { id: 'rewards', label: 'Kelola Reward', icon: Gift },
+                { id: 'leaderboard_rewards', label: 'Reward Leaderboard', icon: Trophy },
               ]
             }
           ];
@@ -4715,6 +4519,235 @@ const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
                         )}
                       </div>
                     ))}
+                  </div>
+                )}
+              </motion.div>
+            )}
+
+            {activeTab === 'institutions' && (
+              <motion.div
+                key="institutions"
+                initial={{ opacity: 0, x: 20 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -20 }}
+                className="bg-white rounded-[48px] border border-stone-100 shadow-xl overflow-hidden"
+              >
+                <div className="p-6 sm:p-8 border-b border-stone-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div>
+                    <h3 className="text-xl font-display font-black text-stone-900">Daftar Institusi & Sekolah</h3>
+                    <p className="text-xs text-stone-500 mt-1">Verifikasi sekolah dan lembaga mitra untuk program Adiwiyata dan pengelolaan sampah.</p>
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="Cari nama institusi atau email..."
+                    value={instSearch}
+                    onChange={(e) => setInstSearch(e.target.value)}
+                    className="bg-stone-50 border border-stone-200 rounded-xl px-4 py-2.5 text-xs outline-none focus:ring-2 focus:ring-emerald-500 w-full md:w-64"
+                  />
+                </div>
+
+                {institutions.length === 0 ? (
+                  <div className="p-16 text-center text-stone-500">
+                    <Building2 size={36} className="mx-auto text-stone-300 mb-3" />
+                    <p className="text-lg font-bold mb-1">Belum ada institusi terdaftar</p>
+                    <p className="text-xs text-stone-400">Pengajuan institusi baru akan muncul di sini.</p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left">
+                      <thead className="bg-stone-50/70 border-b border-stone-100">
+                        <tr>
+                          <th className="px-6 py-4 text-[10px] font-black text-stone-400 uppercase tracking-widest">Nama Institusi</th>
+                          <th className="px-6 py-4 text-[10px] font-black text-stone-400 uppercase tracking-widest">Tipe</th>
+                          <th className="px-6 py-4 text-[10px] font-black text-stone-400 uppercase tracking-widest">Email Admin</th>
+                          <th className="px-6 py-4 text-[10px] font-black text-stone-400 uppercase tracking-widest">Password</th>
+                          <th className="px-6 py-4 text-[10px] font-black text-stone-400 uppercase tracking-widest">Approval</th>
+                          <th className="px-6 py-4 text-[10px] font-black text-stone-400 uppercase tracking-widest">Status</th>
+                          <th className="px-6 py-4 text-[10px] font-black text-stone-400 uppercase tracking-widest text-center">Partner</th>
+                          <th className="px-6 py-4 text-[10px] font-black text-stone-400 uppercase tracking-widest text-right">Aksi</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-100">
+                        {institutions
+                          .filter((inst) => {
+                            if (!instSearch.trim()) return true;
+                            const q = instSearch.toLowerCase();
+                            return (
+                              Boolean(inst.name && inst.name.toLowerCase().includes(q)) ||
+                              Boolean(inst.email && inst.email.toLowerCase().includes(q)) ||
+                              Boolean(inst.address && inst.address.toLowerCase().includes(q))
+                            );
+                          })
+                          .map((inst: any) => {
+                            const adminUser = users.find(
+                              (u: any) => u.role === 'institution_admin' && u.institutionId === inst.id
+                            );
+                            const displayEmail = adminUser?.email || inst.email || '-';
+                            const displayPassword = (adminUser as any)?.password || '-';
+                            const partnerCount = partners.filter((p: any) => p.institutionId === inst.id).length;
+
+                            return (
+                              <tr key={inst.id} className="hover:bg-stone-50/60 transition-colors">
+                                <td className="px-6 py-4">
+                                  <p className="text-sm font-bold text-stone-900">{inst.name}</p>
+                                  <p className="text-[10px] text-stone-400 font-mono mt-0.5">ID: {inst.id.slice(0, 8)}...</p>
+                                </td>
+                                <td className="px-6 py-4 text-xs text-stone-600 capitalize">
+                                  {inst.type === 'school' ? 'Sekolah' : inst.type || '-'}
+                                </td>
+                                <td className="px-6 py-4 text-xs font-medium text-stone-700">{displayEmail}</td>
+                                <td className="px-6 py-4">
+                                  <code className="text-xs font-mono bg-stone-100 px-2.5 py-1 rounded-lg border border-stone-200 text-stone-700">
+                                    {displayPassword}
+                                  </code>
+                                </td>
+                                <td className="px-6 py-4">
+                                  <span
+                                    className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-wider border ${
+                                      inst.approvalStatus === 'approved'
+                                        ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
+                                        : inst.approvalStatus === 'rejected'
+                                        ? 'bg-rose-100 text-rose-700 border-rose-200'
+                                        : 'bg-amber-100 text-amber-700 border-amber-200'
+                                    }`}
+                                  >
+                                    {inst.approvalStatus === 'approved'
+                                      ? 'Disetujui'
+                                      : inst.approvalStatus === 'rejected'
+                                      ? 'Ditolak'
+                                      : 'Menunggu'}
+                                  </span>
+                                </td>
+                                <td className="px-6 py-4">
+                                  <span
+                                    className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-wider border ${
+                                      inst.status === 'active'
+                                        ? 'bg-blue-100 text-blue-700 border-blue-200'
+                                        : 'bg-stone-100 text-stone-600 border-stone-200'
+                                    }`}
+                                  >
+                                    {inst.status === 'active' ? 'Aktif' : inst.status || 'Pending'}
+                                  </span>
+                                </td>
+                                <td className="px-6 py-4 text-center text-xs font-bold text-stone-800">
+                                  {partnerCount}
+                                </td>
+                                <td className="px-6 py-4 text-right">
+                                  <div className="flex items-center justify-end gap-2 flex-wrap">
+                                    {inst.approvalStatus === 'pending' && (
+                                      <>
+                                        <button
+                                          onClick={async () => {
+                                            try {
+                                              await updateDoc(doc(db, 'institutions', inst.id), {
+                                                approvalStatus: 'approved',
+                                                status: 'active'
+                                              });
+                                              if (adminUser) {
+                                                const notifs = [...(adminUser.notifications || [])];
+                                                notifs.unshift({
+                                                  id: Math.random().toString(36).substr(2, 9),
+                                                  title: 'Institusi Disetujui! 🎉',
+                                                  message: `Institusi "${inst.name}" Anda telah disetujui. Anda sekarang bisa login sebagai Institution Admin.`,
+                                                  date: new Date().toLocaleString('id-ID'),
+                                                  type: 'success',
+                                                  isRead: false
+                                                });
+                                                await updateDoc(doc(db, 'users', (adminUser as any).id || (adminUser as any).uid), {
+                                                  notifications: notifs
+                                                });
+                                              }
+                                              alert(`✅ Institusi "${inst.name}" berhasil disetujui!`);
+                                            } catch (e) {
+                                              console.error('Gagal menyetujui institusi:', e);
+                                              alert('Gagal menyetujui institusi.');
+                                            }
+                                          }}
+                                          className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-all active:scale-95 shadow-sm"
+                                        >
+                                          Approve
+                                        </button>
+                                        <button
+                                          onClick={async () => {
+                                            const reason = prompt(`Alasan penolakan untuk "${inst.name}":`) || 'Tidak memenuhi kriteria';
+                                            try {
+                                              await updateDoc(doc(db, 'institutions', inst.id), {
+                                                approvalStatus: 'rejected',
+                                                status: 'suspended'
+                                              });
+                                              if (adminUser) {
+                                                const notifs = [...(adminUser.notifications || [])];
+                                                notifs.unshift({
+                                                  id: Math.random().toString(36).substr(2, 9),
+                                                  title: 'Institusi Ditolak',
+                                                  message: `Institusi "${inst.name}" ditolak oleh Admin. Alasan: ${reason}`,
+                                                  date: new Date().toLocaleString('id-ID'),
+                                                  type: 'warning',
+                                                  isRead: false
+                                                });
+                                                await updateDoc(doc(db, 'users', (adminUser as any).id || (adminUser as any).uid), {
+                                                  notifications: notifs
+                                                });
+                                              }
+                                              alert(`❌ Institusi "${inst.name}" ditolak.`);
+                                            } catch (e) {
+                                              console.error('Gagal menolak institusi:', e);
+                                              alert('Gagal menolak institusi.');
+                                            }
+                                          }}
+                                          className="px-3 py-1.5 bg-rose-50 text-rose-600 hover:bg-rose-100 rounded-xl text-[10px] font-black uppercase tracking-wider border border-rose-200 transition-all active:scale-95"
+                                        >
+                                          Tolak
+                                        </button>
+                                      </>
+                                    )}
+
+                                    {inst.approvalStatus === 'approved' && (
+                                      <button
+                                        onClick={async () => {
+                                          const nextStatus = inst.status === 'active' ? 'suspended' : 'active';
+                                          try {
+                                            await updateDoc(doc(db, 'institutions', inst.id), { status: nextStatus });
+                                            alert(`Status institusi "${inst.name}" diubah menjadi: ${nextStatus}`);
+                                          } catch (e) {
+                                            console.error('Gagal ubah status institusi:', e);
+                                            alert('Gagal mengubah status institusi.');
+                                          }
+                                        }}
+                                        className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all active:scale-95 ${
+                                          inst.status === 'active'
+                                            ? 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'
+                                            : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                        }`}
+                                      >
+                                        {inst.status === 'active' ? 'Suspend' : 'Aktifkan'}
+                                      </button>
+                                    )}
+
+                                    <button
+                                      onClick={async () => {
+                                        if (window.confirm(`Hapus institusi "${inst.name}" secara permanen?`)) {
+                                          try {
+                                            await deleteDoc(doc(db, 'institutions', inst.id));
+                                            alert(`Institusi "${inst.name}" berhasil dihapus.`);
+                                          } catch (e) {
+                                            console.error('Gagal hapus institusi:', e);
+                                            alert('Gagal menghapus institusi.');
+                                          }
+                                        }
+                                      }}
+                                      className="p-1.5 text-stone-400 hover:text-rose-600 rounded-lg transition-colors"
+                                      title="Hapus Institusi"
+                                    >
+                                      <Trash2 size={15} />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
                   </div>
                 )}
               </motion.div>
@@ -6164,6 +6197,29 @@ const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
               </motion.div>
             )}
 
+            {activeTab === 'leaderboard_rewards' && (
+              <motion.div
+                key="leaderboard_rewards"
+                initial={{ opacity: 0, x: 20 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -20 }}
+                className="bg-white rounded-[48px] border border-stone-100 shadow-xl p-6 sm:p-8"
+              >
+                <div className="mb-6">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center">
+                      <Trophy size={20} />
+                    </div>
+                    <div>
+                      <h3 className="text-xl font-display font-black text-stone-900">Pengaturan Bonus Leaderboard</h3>
+                      <p className="text-xs text-stone-500 mt-0.5">Kelola besaran bonus poin untuk Top 3 peringkat Scanner, Kolektor, dan Kuis.</p>
+                    </div>
+                  </div>
+                </div>
+                <LeaderboardRewardSettings />
+              </motion.div>
+            )}
+
             {activeTab === 'error_logs' && (
               <motion.div
                 key="error_logs"
@@ -6973,6 +7029,8 @@ const ReadingTimer = ({
   const [missionArticleContext, setMissionArticleContext] = useState<{ mission: Mission; progress: MissionProgress } | null>(null);
   const [quizMissionContext, setQuizMissionContext] = useState<Mission | null>(null);
   const [showUserQR, setShowUserQR] = useState(false);
+  const [showPartnerSelfSubmit, setShowPartnerSelfSubmit] = useState(false);
+  const [showInstRegisterModal, setShowInstRegisterModal] = useState(false);
   const [showPartnerOnboard, setShowPartnerOnboard] = useState(false);
   const [showPartnerDashboard, setShowPartnerDashboard] = useState(false);
   const [showPartnerTx, setShowPartnerTx] = useState(false);
@@ -7241,6 +7299,98 @@ const ReadingTimer = ({
       console.error("Login failed:", error?.code, error?.message);
       alert("Gagal login dengan Google. Error: " + (error?.code || error?.message || 'Unknown'));
     }
+  };
+
+  const handleStaffLogin = async (identifier: string, pass: string): Promise<boolean> => {
+    const idTrim = identifier.trim();
+    const passTrim = pass;
+    if (!idTrim || !passTrim) {
+      alert('Silakan masukkan Email / Username dan Password!');
+      return false;
+    }
+
+    // 1. Cek Admin atau Super Admin -> Keduanya otomatis diarahkan ke Dashboard Admin!
+    const adminUser = import.meta.env.VITE_ADMIN_USER || 'adminNeuroCycle';
+    const adminPass = import.meta.env.VITE_ADMIN_PASS || 'DaurUlangSampahmu';
+    const superAdminEmail = import.meta.env.VITE_SUPER_ADMIN_EMAIL || 'superadmin@neurocycle.id';
+    const superAdminPass = import.meta.env.VITE_SUPER_ADMIN_PASS || 'SuperAdmin123!';
+
+    if (
+      (idTrim === adminUser && passTrim === adminPass) ||
+      (idTrim.toLowerCase() === superAdminEmail.toLowerCase() && passTrim === superAdminPass)
+    ) {
+      setState('admin_dashboard');
+      return true;
+    }
+
+    // 2. Cek Partner (Bank Sampah)
+    try {
+      const qPartner = query(collection(db, 'partners'), where('email', '==', idTrim));
+      const snapPartner = await getDocs(qPartner);
+      if (!snapPartner.empty) {
+        const partnerDoc = snapPartner.docs[0];
+        const partnerData = partnerDoc.data();
+        if (!partnerData.password) {
+          alert('Akun partner ini belum memiliki password. Silakan gunakan opsi "Atur Password".');
+          return false;
+        }
+        if (partnerData.password !== passTrim) {
+          alert('Password partner salah!');
+          return false;
+        }
+        if (partnerData.status !== 'approved') {
+          alert('Akun partner belum disetujui oleh admin institusi/admin pusat.');
+          return false;
+        }
+        setPartnerData({ id: partnerDoc.id, ...partnerData });
+        setState('partner_dashboard');
+        return true;
+      }
+    } catch (err) {
+      console.warn('Check partner login error:', err);
+    }
+
+    // 3. Cek Institution Admin
+    try {
+      const usersRef = collection(db, 'users');
+      const qInst = query(usersRef, where('email', '==', idTrim));
+      const snapInst = await getDocs(qInst);
+      if (!snapInst.empty) {
+        const userDoc = snapInst.docs.find((d) => d.data().role === 'institution_admin');
+        if (userDoc) {
+          const uData = userDoc.data() as any;
+          if (uData.password !== passTrim) {
+            alert('Password institution admin salah!');
+            return false;
+          }
+          const instId = uData.institutionId;
+          if (instId) {
+            const instRef = doc(db, 'institutions', instId);
+            const instSnap = await getDoc(instRef);
+            if (instSnap.exists()) {
+              const instData = instSnap.data() as any;
+              if (instData.approvalStatus === 'pending') {
+                alert('Institusi Anda belum disetujui oleh Admin. Silakan tunggu proses verifikasi.');
+                return false;
+              }
+              if (instData.approvalStatus === 'rejected') {
+                alert('Institusi Anda telah ditolak oleh Admin.');
+                return false;
+              }
+            }
+          }
+          setInstAdminId(userDoc.id);
+          setUserData(uData);
+          setState('institution_admin_dashboard');
+          return true;
+        }
+      }
+    } catch (err) {
+      console.warn('Check institution admin login error:', err);
+    }
+
+    alert('Email/Username atau password tidak cocok, atau akun belum terdaftar sebagai pengelola!');
+    return false;
   };
 
   const handleAdminLogin = async (u: string, p: string) => {
@@ -7692,6 +7842,7 @@ const ReadingTimer = ({
         name: analysis.name,
         category: analysis.category,
         date: fullDate,
+        timestamp: todayDate.getTime(),
         impact: {
           co2: analysis.impactStats.co2Saved,
           water: analysis.impactStats.waterSaved,
@@ -7941,11 +8092,9 @@ const ReadingTimer = ({
         {state === 'login' && (
           <LoginScreen
             onGoogleLogin={handleGoogleLogin}
-            onAdminLogin={handleAdminLogin}
-            onSuperAdminLogin={handleSuperAdminLogin}
-            onInstAdminLogin={handleInstAdminLogin}
-            onInstAdminRegister={handleInstAdminRegister}
-            onPartnerLogin={handlePartnerLogin}
+            onStaffLogin={handleStaffLogin}
+            onOpenPartnerRegister={() => setShowPartnerSelfSubmit(true)}
+            onOpenInstRegister={() => setShowInstRegisterModal(true)}
           />
         )}
         {state === 'admin_dashboard' && (
@@ -7961,9 +8110,9 @@ const ReadingTimer = ({
         )}
         {state === 'super_admin_dashboard' && (
           <div className="fixed inset-0 z-50 overflow-y-auto bg-stone-50">
-            <SuperAdminDashboard
+            <AdminDashboard
               onLogout={async () => {
-                if (window.confirm("Apakah anda yakin ingin logout dari panel Super Admin?")) {
+                if (window.confirm("Apakah anda yakin ingin logout dari Dashboard Admin?")) {
                   await handleLogout();
                 }
               }}
@@ -8195,12 +8344,14 @@ const ReadingTimer = ({
               </div>
             )}
 
-            {/* Auto-Slide Information Banner (NeuroCycle Intro, Bank Sampah, & Reward Marketplace) */}
+            {/* Auto-Slide Information Banner (NeuroCycle Intro, Bank Sampah, Reward Marketplace, & Kemitraan) */}
             <HomeInfoBanner
               onScan={() => setState('scan_options')}
               onGoToDeposit={() => setState('waste_bank_list')}
               onGoToRedemption={() => setState('redemption')}
               onGoToEducation={() => setState('education_list')}
+              onOpenPartnerRegister={() => setShowPartnerSelfSubmit(true)}
+              onOpenInstRegister={() => setShowInstRegisterModal(true)}
               userPoints={userData.points || 0}
               isDesktop={isDesktop}
             />
@@ -9146,6 +9297,27 @@ const ReadingTimer = ({
             userUid={user?.uid}
             userData={userData}
             onClose={() => setShowUserDeposit(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Partner Self-Submit Modal */}
+      <AnimatePresence>
+        {showPartnerSelfSubmit && (
+          <PartnerSelfSubmit
+            onClose={() => setShowPartnerSelfSubmit(false)}
+            onSuccess={() => setShowPartnerSelfSubmit(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Institution Register Modal */}
+      <AnimatePresence>
+        {showInstRegisterModal && (
+          <InstitutionRegisterModal
+            onClose={() => setShowInstRegisterModal(false)}
+            onRegister={handleInstAdminRegister}
+            onSuccess={() => setShowInstRegisterModal(false)}
           />
         )}
       </AnimatePresence>

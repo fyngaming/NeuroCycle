@@ -13,7 +13,8 @@ import {
   TrendingUp,
   MapPin,
   Clock,
-  Award
+  Award,
+  Building2
 } from 'lucide-react';
 
 interface HomeInfoBannerProps {
@@ -21,6 +22,8 @@ interface HomeInfoBannerProps {
   onGoToDeposit: () => void;
   onGoToRedemption: () => void;
   onGoToEducation: () => void;
+  onOpenPartnerRegister?: () => void;
+  onOpenInstRegister?: () => void;
   userPoints?: number;
   isDesktop?: boolean;
 }
@@ -55,6 +58,8 @@ export const HomeInfoBanner: React.FC<HomeInfoBannerProps> = ({
   onGoToDeposit,
   onGoToRedemption,
   onGoToEducation,
+  onOpenPartnerRegister,
+  onOpenInstRegister,
   userPoints = 0,
   isDesktop = true
 }) => {
@@ -142,6 +147,33 @@ export const HomeInfoBanner: React.FC<HomeInfoBannerProps> = ({
         icon: Coins,
         label: 'Saldo Poin Kamu',
         value: `${userPoints.toLocaleString('id-ID')} NP`
+      }
+    },
+
+    // ── Slide 4: Ajakan Kemitraan Bank Sampah & Institusi ──
+    {
+      id: 'partnership-network',
+      badge: 'KEMITRAAN & ADIWIYATA DIGITAL',
+      badgeColor: 'text-sky-950',
+      badgeBg: 'bg-sky-100/95',
+      badgeBorder: 'border-sky-300',
+      title: 'Kelola Bank Sampah atau',
+      titleHighlight: 'Daftarkan Sekolahmu!',
+      description:
+        'Kelola bank sampah di RT/RW-mu secara digital tanpa pembukuan manual, atau daftarkan sekolahmu untuk integrasi data neraca sampah & audit Adiwiyata otomatis!',
+      primaryBtnText: 'Daftar Bank Sampah',
+      primaryBtnAction: onOpenPartnerRegister || onGoToDeposit,
+      primaryBtnColor: 'from-sky-500 via-blue-600 to-indigo-600 hover:from-sky-600 hover:to-indigo-700 shadow-blue-900/40 text-white font-bold',
+      secondaryBtnText: 'Daftar Sekolah / Institusi',
+      secondaryBtnAction: onOpenInstRegister || onGoToEducation,
+      bgGradient: 'from-slate-950 via-sky-950 to-stone-900',
+      accentGlow: 'bg-sky-400/25',
+      imageSrc: '/images/onboarding/onboarding_2.jpg',
+      imageAlt: 'Partnership Illustration',
+      statBadge: {
+        icon: Building2,
+        label: 'Jaringan Kolaborasi',
+        value: 'Mitra & Adiwiyata'
       }
     }
   ];
