@@ -35,6 +35,7 @@ import {
   Trees,
   Coins,
   Check,
+  KeyRound,
   Minus,
   LogOut,
   Eye,
@@ -3148,6 +3149,7 @@ const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
     | 'rewards'
     | 'error_logs'
     | 'institutions'
+    | 'bank_partners'
     | 'leaderboard_rewards'
   >('users');
   const [instSearch, setInstSearch] = useState('');
@@ -3203,6 +3205,20 @@ const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
   const [activityFilter, setActivityFilter] = useState<'all' | 'scan' | 'deposit' | 'claim' | 'mission' | 'leaderboard_reward'>('all');
   const [activitySearchQuery, setActivitySearchQuery] = useState('');
 
+  // Password & Affiliation states for Institutions & Partners
+  const [showPasswordMap, setShowPasswordMap] = useState<Record<string, boolean>>({});
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [selectedInstPartners, setSelectedInstPartners] = useState<any | null>(null);
+  const [showSetInstPasswordModal, setShowSetInstPasswordModal] = useState(false);
+  const [targetInstForPassword, setTargetInstForPassword] = useState<any | null>(null);
+  const [instPasswordInput, setInstPasswordInput] = useState('');
+  const [showSetPartnerPasswordModal, setShowSetPartnerPasswordModal] = useState(false);
+  const [targetPartnerForPassword, setTargetPartnerForPassword] = useState<any | null>(null);
+  const [partnerPasswordInput, setPartnerPasswordInput] = useState('');
+  const [partnerSearchQuery, setPartnerSearchQuery] = useState('');
+  const [partnerStatusFilter, setPartnerStatusFilter] = useState<'all' | 'pending' | 'approved' | 'suspended'>('all');
+  const [partnerInstFilter, setPartnerInstFilter] = useState<string>('all');
+
   useEffect(() => {
     import('./services/missionService').then(({ getMissions }) => {
       const unsub = getMissions((m: any[]) => setMissions(m));
@@ -3230,11 +3246,17 @@ const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
     const usersRef = collection(db, 'users');
     const unsubscribe = onSnapshot(usersRef, (snapshot) => {
       const usersList = snapshot.docs.map(doc => {
-        const data = doc.data() as Partial<UserData>;
+        const data = doc.data() as any;
         return {
+          ...data,
           uid: doc.id,
+          id: doc.id,
           email: data.email || '',
           displayName: data.displayName || '',
+          role: data.role || 'user',
+          institutionId: data.institutionId || '',
+          institutionName: data.institutionName || '',
+          password: data.password || '',
           points: data.points || 0,
           scans: data.scans || 0,
           level: data.level || 'Pemula',
@@ -3247,7 +3269,7 @@ const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
           claimHistory: data.claimHistory || [],
           depositHistory: data.depositHistory || [],
           notifications: data.notifications || []
-        } as UserData;
+        } as any;
       });
       setUsers(usersList);
       setLoading(false);
@@ -3593,6 +3615,104 @@ const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
     } catch (e: any) {
       console.error('Gagal assign institution:', e);
       alert('Gagal mengubah institusi partner.');
+    }
+  };
+
+  const toggleShowPassword = (id: string) => {
+    setShowPasswordMap(prev => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const copyToClipboard = (val: string, key: string, label = 'Data') => {
+    if (!val || val === '-') return;
+    navigator.clipboard.writeText(val);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 2000);
+  };
+
+  const handleOpenSetInstPassword = (inst: any, currentPass = '') => {
+    setTargetInstForPassword(inst);
+    setInstPasswordInput(currentPass || inst.password || '');
+    setShowSetInstPasswordModal(true);
+  };
+
+  const handleSaveInstPassword = async () => {
+    if (!targetInstForPassword || !instPasswordInput.trim()) {
+      alert('Password tidak boleh kosong!');
+      return;
+    }
+    const newPass = instPasswordInput.trim();
+    if (newPass.length < 6) {
+      alert('Password minimal 6 karakter!');
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'institutions', targetInstForPassword.id), {
+        password: newPass
+      });
+      const adminUser = users.find(
+        (u: any) => (u.role === 'institution_admin' || u.institutionId === targetInstForPassword.id) &&
+                    (u.institutionId === targetInstForPassword.id || u.email?.toLowerCase() === targetInstForPassword.email?.toLowerCase() || u.institutionName === targetInstForPassword.name)
+      );
+      if (adminUser) {
+        await updateDoc(doc(db, 'users', adminUser.uid || (adminUser as any).id), {
+          password: newPass
+        });
+      } else if (targetInstForPassword.email) {
+        const q = query(collection(db, 'users'), where('email', '==', targetInstForPassword.email));
+        const qSnap = await getDocs(q);
+        if (!qSnap.empty) {
+          await updateDoc(qSnap.docs[0].ref, {
+            password: newPass,
+            role: 'institution_admin',
+            institutionId: targetInstForPassword.id
+          });
+        }
+      }
+      alert(`✅ Password untuk institusi "${targetInstForPassword.name}" berhasil diperbarui!`);
+      setShowSetInstPasswordModal(false);
+      setTargetInstForPassword(null);
+    } catch (err: any) {
+      console.error('Gagal update password institusi:', err);
+      alert('Gagal update password: ' + err.message);
+    }
+  };
+
+  const handleOpenSetPartnerPassword = (partner: any) => {
+    setTargetPartnerForPassword(partner);
+    setPartnerPasswordInput(partner.password || '');
+    setShowSetPartnerPasswordModal(true);
+  };
+
+  const handleSavePartnerPassword = async () => {
+    if (!targetPartnerForPassword || !partnerPasswordInput.trim()) {
+      alert('Password tidak boleh kosong!');
+      return;
+    }
+    const newPass = partnerPasswordInput.trim();
+    if (newPass.length < 6) {
+      alert('Password minimal 6 karakter!');
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'partners', targetPartnerForPassword.id), {
+        password: newPass
+      });
+      alert(`✅ Password untuk partner "${targetPartnerForPassword.name}" berhasil diperbarui!`);
+      setShowSetPartnerPasswordModal(false);
+      setTargetPartnerForPassword(null);
+    } catch (err: any) {
+      console.error('Gagal update password partner:', err);
+      alert('Gagal update password: ' + err.message);
+    }
+  };
+
+  const handleDeletePartner = async (partnerId: string, name: string) => {
+    if (!window.confirm(`Hapus partner "${name}" secara permanen? Data transaksi yang terkait tidak akan hilang.`)) return;
+    try {
+      await deleteDoc(doc(db, 'partners', partnerId));
+      alert(`Partner "${name}" berhasil dihapus.`);
+    } catch (err: any) {
+      alert('Gagal menghapus partner: ' + err.message);
     }
   };
 
@@ -4061,7 +4181,7 @@ const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
     <div className="min-h-screen bg-stone-50 flex flex-col font-sans">
       {/* Admin Header */}
       <header className="bg-white border-b border-stone-200 p-6 sticky top-0 z-100">
-        <div className="max-w-6xl mx-auto flex justify-between items-center">
+        <div className="max-w-[1440px] mx-auto flex justify-between items-center">
           <div className="flex items-center gap-4">
             <div className="w-12 h-12 flex items-center justify-center shrink-0">
               <img src="/logo_NeuroCycle.png" alt="NeuroCycle Logo" className="w-full h-full object-contain drop-shadow-[0_8px_16px_rgba(0,0,0,0.18)]" />
@@ -4081,7 +4201,7 @@ const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto w-full p-6 flex-1 pb-24">
+      <main className="max-w-[1440px] mx-auto w-full p-6 flex-1 pb-24">
         {/* Stats Grid */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-10">
           {[
@@ -4138,7 +4258,8 @@ const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
               tabs: [
                 { id: 'users', label: 'Daftar User', icon: User },
                 { id: 'institutions', label: 'Institusi & Sekolah', icon: Building2, badge: institutions.filter(i => i.approvalStatus === 'pending').length },
-                { id: 'partners', label: 'Verifikasi Partner', icon: Recycle, badge: partners.filter(p => p.status === 'pending').length },
+                { id: 'bank_partners', label: 'Partner Bank Sampah', icon: Recycle, badge: partners.length },
+                { id: 'partners', label: 'Verifikasi Pengajuan', icon: ShieldAlert, badge: partners.filter(p => p.status === 'pending').length },
               ]
             },
             {
@@ -4375,7 +4496,292 @@ const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
             </motion.div>
           )}
 
-        {activeTab === 'partners' && (
+                    {activeTab === 'bank_partners' && (
+              <motion.div
+                key="bank_partners"
+                initial={{ opacity: 0, x: 20 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -20 }}
+                className="bg-white rounded-[48px] border border-stone-100 shadow-xl overflow-hidden"
+              >
+                {/* Header & Search */}
+                <div className="p-6 sm:p-8 border-b border-stone-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div>
+                    <h3 className="text-xl font-display font-black text-stone-900 flex items-center gap-2">
+                      <Recycle size={22} className="text-emerald-600" />
+                      <span>Data Partner Bank Sampah</span>
+                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                        {partners.length} Mitra
+                      </span>
+                    </h3>
+                    <p className="text-xs text-stone-500 mt-1">
+                      Data lengkap seluruh partner bank sampah: username/email login, password, institusi naungan, dan total setoran yang diterima.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <div className="relative w-full md:w-72">
+                      <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400" />
+                      <input
+                        type="text"
+                        placeholder="Cari nama bank sampah, email, institusi..."
+                        value={partnerSearchQuery}
+                        onChange={(e) => setPartnerSearchQuery(e.target.value)}
+                        className="bg-stone-50 border border-stone-200 rounded-xl pl-9 pr-4 py-2.5 text-xs outline-none focus:ring-2 focus:ring-emerald-500 w-full"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Filter Bar */}
+                <div className="px-6 py-3 bg-stone-50/50 border-b border-stone-100 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-stone-500">Filter Institusi:</span>
+                    <select
+                      value={partnerInstFilter}
+                      onChange={(e) => setPartnerInstFilter(e.target.value)}
+                      className="bg-white border border-stone-200 rounded-xl px-3 py-1.5 text-xs text-stone-700 outline-none focus:ring-2 focus:ring-emerald-500 font-medium"
+                    >
+                      <option value="all">Semua Mitra (Seluruh Institusi & Mandiri)</option>
+                      <option value="none">Khusus Mitra Umum (Tanpa Institusi)</option>
+                      {institutions.map((inst: any) => (
+                        <option key={inst.id} value={inst.id}>
+                          Institusi: {inst.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-bold text-stone-500 mr-1">Status:</span>
+                    {['all', 'approved', 'suspended', 'pending'].map((st) => (
+                      <button
+                        key={st}
+                        onClick={() => setPartnerStatusFilter(st as any)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                          partnerStatusFilter === st
+                            ? 'bg-emerald-600 text-white shadow-xs'
+                            : 'bg-white text-stone-600 hover:bg-stone-100 border border-stone-200'
+                        }`}
+                      >
+                        {st === 'all' ? 'Semua' : st === 'approved' ? 'Aktif' : st === 'suspended' ? 'Suspended' : 'Pending'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {partners.length === 0 ? (
+                  <div className="p-16 text-center text-stone-500">
+                    <Recycle size={36} className="mx-auto text-stone-300 mb-3" />
+                    <p className="text-lg font-bold mb-1">Belum ada partner bank sampah</p>
+                    <p className="text-xs text-stone-400">Pendaftaran mitra baru akan muncul di sini.</p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left">
+                      <thead className="bg-stone-50/70 border-b border-stone-100">
+                        <tr>
+                          <th className="px-4 py-3 text-[10px] font-black text-stone-400 uppercase tracking-widest min-w-[170px]">Nama Bank Sampah</th>
+                          <th className="px-3.5 py-3 text-[10px] font-black text-stone-400 uppercase tracking-widest">Username / Email Login</th>
+                          <th className="px-3.5 py-3 text-[10px] font-black text-stone-400 uppercase tracking-widest">Password Login</th>
+                          <th className="px-3.5 py-3 text-[10px] font-black text-stone-400 uppercase tracking-widest">Institusi Naungan</th>
+                          <th className="px-3 py-3 text-[10px] font-black text-stone-400 uppercase tracking-widest text-center whitespace-nowrap">Setoran</th>
+                          <th className="px-3 py-3 text-[10px] font-black text-stone-400 uppercase tracking-widest text-center">Status</th>
+                          <th className="px-4 py-3 text-[10px] font-black text-stone-400 uppercase tracking-widest text-right min-w-[180px]">Aksi Langsung</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-100">
+                        {partners
+                          .filter((p: any) => {
+                            if (partnerStatusFilter !== 'all' && p.status !== partnerStatusFilter) return false;
+                            if (partnerInstFilter !== 'all') {
+                              if (partnerInstFilter === 'none' && p.institutionId) return false;
+                              if (partnerInstFilter !== 'none' && p.institutionId !== partnerInstFilter) return false;
+                            }
+                            if (!partnerSearchQuery.trim()) return true;
+                            const q = partnerSearchQuery.toLowerCase();
+                            const instName = institutions.find((i: any) => i.id === p.institutionId)?.name || '';
+                            return (
+                              Boolean(p.name && p.name.toLowerCase().includes(q)) ||
+                              Boolean(p.email && p.email.toLowerCase().includes(q)) ||
+                              Boolean(p.address && p.address.toLowerCase().includes(q)) ||
+                              Boolean(instName && instName.toLowerCase().includes(q))
+                            );
+                          })
+                          .map((p: any) => {
+                            const affiliatedInst = institutions.find((i: any) => i.id === p.institutionId);
+                            // Hitung setoran dari transactions
+                            const pTxs = transactions.filter((t: any) =>
+                              t.partnerId === p.id ||
+                              t.partnerUid === p.id ||
+                              t.partnerUid === p.ownerUid ||
+                              (t.partnerName && p.name && t.partnerName.toLowerCase().includes(p.name.toLowerCase().trim()))
+                            );
+                            const depositCount = pTxs.length;
+                            const totalKg = pTxs.reduce((sum: number, t: any) => sum + (Number(t.weight || t.totalWeight) || 0), 0);
+                            const isRevealed = showPasswordMap[`bp_${p.id}`] !== undefined ? showPasswordMap[`bp_${p.id}`] : true;
+
+                            return (
+                              <tr key={p.id} className="hover:bg-stone-50/60 transition-colors">
+                                {/* Nama Bank Sampah */}
+                                <td className="px-4 py-3 min-w-[170px]">
+                                  <p className="text-sm font-bold text-stone-900 leading-snug">{p.name}</p>
+                                  <p className="text-[10px] text-stone-400 font-mono mt-0.5">ID: {p.id.slice(0, 8)}...</p>
+                                  {p.address && <p className="text-[11px] text-stone-500 truncate max-w-[200px] mt-0.5" title={p.address}>{p.address}</p>}
+                                </td>
+
+                                {/* Username / Email Login */}
+                                <td className="px-3.5 py-3 whitespace-nowrap">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-xs font-semibold text-stone-800">{p.email || '-'}</span>
+                                    {p.email && (
+                                      <button
+                                        onClick={() => copyToClipboard(p.email, `bp_email_${p.id}`, 'Email')}
+                                        className="p-1 text-stone-400 hover:text-stone-700 transition-colors cursor-pointer"
+                                        title="Salin Email"
+                                      >
+                                        {copiedKey === `bp_email_${p.id}` ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                                      </button>
+                                    )}
+                                  </div>
+                                  {p.phone && <p className="text-[10px] text-stone-400 mt-0.5">{p.phone}</p>}
+                                </td>
+
+                                {/* Password Login */}
+                                <td className="px-3.5 py-3 whitespace-nowrap">
+                                  {p.password ? (
+                                    <div className="flex items-center gap-1">
+                                      <code className="text-xs font-mono bg-emerald-50 font-bold px-2 py-0.5 rounded-lg border border-emerald-200 text-emerald-900">
+                                        {isRevealed ? p.password : '••••••••'}
+                                      </code>
+                                      <button
+                                        onClick={() => toggleShowPassword(`bp_${p.id}`)}
+                                        className="p-1 text-stone-400 hover:text-stone-700 transition-colors cursor-pointer"
+                                        title={isRevealed ? "Sembunyikan" : "Tampilkan"}
+                                      >
+                                        {isRevealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                                      </button>
+                                      <button
+                                        onClick={() => copyToClipboard(p.password, `bp_pass_${p.id}`, 'Password')}
+                                        className="p-1 text-stone-400 hover:text-stone-700 transition-colors cursor-pointer"
+                                        title="Salin Password"
+                                      >
+                                        {copiedKey === `bp_pass_${p.id}` ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                                      </button>
+                                      <button
+                                        onClick={() => handleOpenSetPartnerPassword(p)}
+                                        className="p-1 text-stone-400 hover:text-amber-600 transition-colors cursor-pointer"
+                                        title="Ubah Password"
+                                      >
+                                        <KeyRound size={12} />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      onClick={() => handleOpenSetPartnerPassword(p)}
+                                      className="px-2 py-1 bg-amber-100 hover:bg-amber-200 text-amber-800 rounded-lg text-[11px] font-bold border border-amber-300 flex items-center gap-1 transition-all cursor-pointer"
+                                    >
+                                      <KeyRound size={12} />
+                                      <span>+ Atur Password</span>
+                                    </button>
+                                  )}
+                                </td>
+
+                                {/* Institusi Naungan */}
+                                <td className="px-3.5 py-3 whitespace-nowrap">
+                                  {affiliatedInst ? (
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="px-2.5 py-1 bg-blue-50 text-blue-700 rounded-xl text-xs font-bold border border-blue-200 inline-flex items-center gap-1">
+                                        <Building2 size={12} className="text-blue-600 shrink-0" />
+                                        <span className="truncate max-w-[140px]" title={affiliatedInst.name}>{affiliatedInst.name}</span>
+                                      </span>
+                                      <button
+                                        onClick={() => handleAssignPartnerInstitution(p.id)}
+                                        className="text-[10px] text-blue-600 hover:underline font-bold cursor-pointer"
+                                        title="Ganti institusi naungan"
+                                      >
+                                        Ganti
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="px-2.5 py-1 bg-stone-100 text-stone-500 rounded-xl text-xs font-medium">
+                                        Mitra Umum (Mandiri)
+                                      </span>
+                                      <button
+                                        onClick={() => handleAssignPartnerInstitution(p.id)}
+                                        className="text-[10px] text-blue-600 hover:underline font-bold cursor-pointer"
+                                      >
+                                        + Tautkan
+                                      </button>
+                                    </div>
+                                  )}
+                                </td>
+
+                                {/* Setoran Diterima */}
+                                <td className="px-3 py-3 text-center whitespace-nowrap">
+                                  <span className="inline-block px-2.5 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-black">
+                                    {depositCount} Setoran
+                                  </span>
+                                  <p className="text-[10px] text-stone-500 font-bold mt-0.5">
+                                    {totalKg.toFixed(1)} Kg
+                                  </p>
+                                </td>
+
+                                {/* Status */}
+                                <td className="px-3 py-3 text-center whitespace-nowrap">
+                                  <span className={`px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-wider border ${
+                                    p.status === 'approved'
+                                      ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
+                                      : p.status === 'suspended'
+                                      ? 'bg-rose-100 text-rose-700 border-rose-200'
+                                      : 'bg-amber-100 text-amber-700 border-amber-200'
+                                  }`}>
+                                    {p.status === 'approved' ? 'Aktif' : p.status === 'suspended' ? 'Suspended' : 'Pending'}
+                                  </span>
+                                </td>
+
+                                {/* Aksi Langsung */}
+                                <td className="px-4 py-3 text-right whitespace-nowrap min-w-[180px]">
+                                  <div className="flex items-center justify-end gap-1.5">
+                                    <button
+                                      onClick={() => handleToggleSuspendPartner(p.id, p.status, p.name)}
+                                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
+                                        p.status === 'approved'
+                                          ? 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'
+                                          : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                      }`}
+                                      title={p.status === 'approved' ? 'Suspend mitra ini' : 'Aktifkan mitra ini'}
+                                    >
+                                      {p.status === 'approved' ? 'Suspend' : 'Aktifkan'}
+                                    </button>
+                                    <button
+                                      onClick={() => handleOpenSetPartnerPassword(p)}
+                                      className="px-2.5 py-1.5 bg-stone-100 hover:bg-stone-200 text-stone-700 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                                      title="Atur Password Login"
+                                    >
+                                      Password
+                                    </button>
+                                    <button
+                                      onClick={() => handleDeletePartner(p.id, p.name)}
+                                      className="p-1.5 text-stone-400 hover:text-rose-600 rounded-xl transition-colors cursor-pointer"
+                                      title="Hapus Partner"
+                                    >
+                                      <Trash2 size={15} />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </motion.div>
+            )}
+
+            {activeTab === 'partners' && (
               <motion.div
                 key="partners"
                 initial={{ opacity: 0, x: 20 }}
@@ -4383,142 +4789,280 @@ const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
                 exit={{ opacity: 0, x: -20 }}
                 className="bg-white rounded-[48px] border border-stone-100 shadow-xl overflow-hidden"
               >
+                {/* Header & Filter Bar */}
+                <div className="p-6 sm:p-8 border-b border-stone-100 space-y-4">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div>
+                      <h3 className="text-xl font-display font-black text-stone-900 flex items-center gap-2">
+                        Verifikasi & Data Partner Bank Sampah
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                          {partners.length} Mitra
+                        </span>
+                      </h3>
+                      <p className="text-xs text-stone-500 mt-1">
+                        Kelola data login (username/password), institusi naungan, dan otorisasi seluruh partner bank sampah.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <div className="relative w-full md:w-64">
+                        <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400" />
+                        <input
+                          type="text"
+                          placeholder="Cari partner, email, institusi..."
+                          value={partnerSearchQuery}
+                          onChange={(e) => setPartnerSearchQuery(e.target.value)}
+                          className="bg-stone-50 border border-stone-200 rounded-xl pl-9 pr-4 py-2.5 text-xs outline-none focus:ring-2 focus:ring-emerald-500 w-full"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Filter Tabs & Institusi Dropdown */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                    <div className="flex items-center gap-1.5 p-1 bg-stone-100 rounded-2xl flex-wrap">
+                      {[
+                        { id: 'all', label: 'Semua Status' },
+                        { id: 'pending', label: `Pending (${partners.filter(p => p.status === 'pending').length})` },
+                        { id: 'approved', label: 'Disetujui' },
+                        { id: 'suspended', label: 'Suspended' }
+                      ].map((st) => (
+                        <button
+                          key={st.id}
+                          onClick={() => setPartnerStatusFilter(st.id as any)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                            partnerStatusFilter === st.id
+                              ? 'bg-white text-stone-900 shadow-xs'
+                              : 'text-stone-500 hover:text-stone-800'
+                          }`}
+                        >
+                          {st.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <Building2 size={14} className="text-stone-400" />
+                      <select
+                        value={partnerInstFilter}
+                        onChange={(e) => setPartnerInstFilter(e.target.value)}
+                        className="bg-stone-50 border border-stone-200 rounded-xl px-3 py-2 text-xs text-stone-700 outline-none focus:ring-2 focus:ring-emerald-500 font-medium"
+                      >
+                        <option value="all">Semua Institusi / Mandiri</option>
+                        <option value="none">Khusus Mitra Umum (Tanpa Institusi)</option>
+                        {institutions.map((inst: any) => (
+                          <option key={inst.id} value={inst.id}>
+                            Institusi: {inst.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
                 {partners.length === 0 ? (
                   <div className="p-16 text-center text-stone-500">
-                    <p className="text-xl font-bold mb-2">Belum ada pengajuan partner</p>
-                    <p className="text-sm text-stone-400">Tidak ada pengajuan partner di Firestore saat ini.</p>
+                    <p className="text-xl font-bold mb-2">Belum ada partner terdaftar</p>
+                    <p className="text-sm text-stone-400">Pendaftaran partner baru akan muncul di sini.</p>
                   </div>
                 ) : (
                   <div className="p-6 space-y-4">
-                    {partners.map(p => (
-                      <div key={p.id} className="bg-stone-50/60 rounded-3xl border border-stone-100 p-6 hover:shadow-md transition-all">
-                        {/* Header: Nama + Status */}
-                        <div className="flex items-start justify-between mb-4">
-                          <div className="flex-1 min-w-0">
-                            <h4 className="font-bold text-lg text-stone-900 leading-tight">{p.name}</h4>
-                            <p className="text-[10px] text-stone-400 font-bold uppercase tracking-wider mt-1">ID: {p.id.substring(0, 12)}...</p>
-                          </div>
-                          <span className={`shrink-0 ml-3 px-4 py-1.5 rounded-full text-[9px] font-black uppercase tracking-widest border ${p.status === 'approved' ? 'bg-emerald-100 text-emerald-600 border-emerald-200' : p.status === 'rejected' ? 'bg-red-100 text-red-600 border-red-200' : p.status === 'suspended' ? 'bg-stone-100 text-stone-600 border-stone-200' : 'bg-amber-100 text-amber-600 border-amber-200'}`}>
-                            {p.status}
-                          </span>
-                        </div>
+                    {partners
+                      .filter((p: any) => {
+                        if (partnerStatusFilter !== 'all' && p.status !== partnerStatusFilter) return false;
+                        if (partnerInstFilter !== 'all') {
+                          if (partnerInstFilter === 'none' && p.institutionId) return false;
+                          if (partnerInstFilter !== 'none' && p.institutionId !== partnerInstFilter) return false;
+                        }
+                        if (!partnerSearchQuery.trim()) return true;
+                        const q = partnerSearchQuery.toLowerCase();
+                        const instName = institutions.find((i: any) => i.id === p.institutionId)?.name || '';
+                        return (
+                          Boolean(p.name && p.name.toLowerCase().includes(q)) ||
+                          Boolean(p.email && p.email.toLowerCase().includes(q)) ||
+                          Boolean(p.address && p.address.toLowerCase().includes(q)) ||
+                          Boolean(instName && instName.toLowerCase().includes(q))
+                        );
+                      })
+                      .map((p: any) => {
+                        const affiliatedInst = institutions.find((i: any) => i.id === p.institutionId);
+                        const isPassRevealed = Boolean(showPasswordMap[`partner_${p.id}`]);
 
-                        {/* Detail Grid */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
-                          <div className="bg-white rounded-2xl p-4 border border-stone-100">
-                            <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1.5">Kontak</p>
-                            <p className="text-sm font-semibold text-stone-700 break-all">{p.email}</p>
-                            <p className="text-xs text-stone-400 mt-0.5">{p.phone}</p>
-                          </div>
-                          <div className="bg-white rounded-2xl p-4 border border-stone-100">
-                            <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1.5">Alamat</p>
-                            <p className="text-sm text-medium text-stone-600 leading-relaxed">{p.address}</p>
-                          </div>
-                          <div className="bg-white rounded-2xl p-4 border border-stone-100">
-                            <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1.5">Password</p>
-                            <p className="text-sm font-mono font-semibold text-stone-800 break-all">{p.password || '-'}</p>
-                          </div>
-                         {/* Institution Info */}
-                         <div className="bg-white rounded-2xl p-4 border border-stone-100 mb-5">
-                           <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1.5">Institusi</p>
-                           {p.institutionId ? (
-                             <div className="flex items-center gap-2">
-                               <Building2 size={14} className="text-blue-600" />
-                               <p className="text-sm font-bold text-stone-800">
-                                 {institutions.find((i: any) => i.id === p.institutionId)?.name || p.institutionId}
-                               </p>
-                               <span className="text-[10px] text-stone-400 font-mono bg-stone-100 px-2 py-0.5 rounded-full">
-                                 {institutions.find((i: any) => i.id === p.institutionId)?.code || '-'}
-                               </span>
-                             </div>
-                           ) : (
-                             <div className="flex items-center gap-2">
-                               <span className="px-3 py-1 bg-red-100 text-red-700 rounded-full text-[10px] font-black uppercase tracking-widest border border-red-200">
-                                 Belum Ada Institusi
-                               </span>
-                               <button
-                                 onClick={() => handleAssignPartnerInstitution(p.id)}
-                                 className="px-3 py-1 bg-blue-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-blue-700 transition-all"
-                               >
-                                 Assign Institusi
-                               </button>
-                             </div>
-                           )}
-                         </div>
-                        </div>
-
-                        {/* Catatan jika ada */}
-                        {p.notes && (
-                          <div className="bg-white rounded-2xl p-4 border border-stone-100 mb-5">
-                            <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1.5">Catatan Partner</p>
-                            <p className="text-sm text-stone-600">{p.notes}</p>
-                          </div>
-                        )}
-
-                        {/* Alasan penolakan jika rejected */}
-                        {p.status === 'rejected' && p.rejectionReason && (
-                          <div className="bg-red-50 rounded-2xl p-4 border border-red-100 mb-5">
-                            <p className="text-[10px] font-black text-red-500 uppercase tracking-widest mb-1.5">⚠️ Alasan Penolakan</p>
-                            <p className="text-sm text-red-700 font-medium">{p.rejectionReason}</p>
-                          </div>
-                        )}
-
-                        {/* Action Buttons - Selalu terlihat untuk status pending */}
-                        {p.status === 'pending' && (
-                          <div className="flex gap-3 pt-2">
-                            <button
-                              onClick={() => {
-                                if (window.confirm(`Setujui kemitraan dengan "${p.name}"?`)) {
-                                  handleApprovePartner(p.id, p.ownerUid, p.name);
-                                }
-                              }}
-                              className="flex-1 py-3.5 bg-emerald-600 text-white rounded-2xl text-sm font-bold hover:bg-emerald-700 transition-all active:scale-[0.98] shadow-md shadow-emerald-100 flex items-center justify-center gap-2"
-                            >
-                              <CheckCircle2 size={16} />
-                              Setujui Partner
-                            </button>
-                            <button
-                              onClick={() => {
-                                handleRejectPartner(p.id, p.ownerUid, p.name);
-                              }}
-                              className="flex-1 py-3.5 bg-red-50 text-red-600 rounded-2xl text-sm font-bold hover:bg-red-100 border border-red-200 transition-all active:scale-[0.98] flex items-center justify-center gap-2"
-                            >
-                              <AlertTriangle size={16} />
-                              Tolak Partner
-                            </button>
-                          </div>
-                        )}
-
-                        {/* Status info for approved and suspended with toggle action */}
-                        {(p.status === 'approved' || p.status === 'suspended') && (
-                          <div className="flex items-center justify-between gap-4 pt-4 border-t border-stone-100 mt-2">
-                            <div className="flex items-center gap-2">
-                              {p.status === 'approved' ? (
-                                <div className="flex items-center gap-2 text-emerald-600">
-                                  <CheckCircle2 size={14} />
-                                  <span className="text-xs font-bold">Partner telah diverifikasi dan aktif</span>
+                        return (
+                          <div key={p.id} className="bg-stone-50/70 rounded-3xl border border-stone-100 p-6 hover:shadow-md transition-all">
+                            {/* Baris Atas: Nama + Status */}
+                            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4">
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <h4 className="font-bold text-lg text-stone-900 leading-tight">{p.name}</h4>
+                                  <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest border ${
+                                    p.status === 'approved'
+                                      ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
+                                      : p.status === 'rejected'
+                                      ? 'bg-rose-100 text-rose-700 border-rose-200'
+                                      : p.status === 'suspended'
+                                      ? 'bg-stone-200 text-stone-700 border-stone-300'
+                                      : 'bg-amber-100 text-amber-700 border-amber-200'
+                                  }`}>
+                                    {p.status === 'approved' ? 'Disetujui' : p.status === 'rejected' ? 'Ditolak' : p.status === 'suspended' ? 'Suspended' : 'Menunggu'}
+                                  </span>
                                 </div>
-                              ) : (
-                                <div className="flex items-center gap-2 text-red-600">
-                                  <AlertTriangle size={14} />
-                                  <span className="text-xs font-bold">Partner sedang disuspend</span>
+                                <p className="text-[10px] text-stone-400 font-mono mt-0.5">ID: {p.id}</p>
+                              </div>
+
+                              {/* Tombol Hapus */}
+                              <button
+                                onClick={() => handleDeletePartner(p.id, p.name)}
+                                className="self-end sm:self-auto p-2 text-stone-400 hover:text-rose-600 rounded-xl hover:bg-rose-50 transition-colors"
+                                title="Hapus Partner"
+                              >
+                                <Trash2 size={16} />
+                              </button>
+                            </div>
+
+                            {/* Grid Detail Kredensial & Institusi */}
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+                              {/* Institusi Induk */}
+                              <div className="bg-white rounded-2xl p-4 border border-stone-100 flex flex-col justify-between">
+                                <div>
+                                  <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1.5 flex items-center gap-1">
+                                    <Building2 size={12} className="text-blue-600" />
+                                    <span>Institusi Naungan</span>
+                                  </p>
+                                  {affiliatedInst ? (
+                                    <div>
+                                      <p className="text-sm font-bold text-stone-800">{affiliatedInst.name}</p>
+                                      <span className="text-[10px] text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full font-medium inline-block mt-1">
+                                        Tipe: {affiliatedInst.type === 'school' ? 'Sekolah' : affiliatedInst.type || 'Lembaga'}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <div>
+                                      <p className="text-sm font-semibold text-stone-500 italic">Mitra Umum / Mandiri</p>
+                                      <span className="text-[10px] text-stone-400">Tidak terafiliasi institusi spesifik</span>
+                                    </div>
+                                  )}
                                 </div>
+                                <button
+                                  onClick={() => handleAssignPartnerInstitution(p.id)}
+                                  className="mt-3 text-xs font-bold text-blue-600 hover:text-blue-800 hover:underline self-start flex items-center gap-1"
+                                >
+                                  <span>{affiliatedInst ? 'Ganti Institusi' : '+ Tautkan ke Institusi'}</span>
+                                  <ChevronRight size={12} />
+                                </button>
+                              </div>
+
+                              {/* Username / Email Login */}
+                              <div className="bg-white rounded-2xl p-4 border border-stone-100 flex flex-col justify-between">
+                                <div>
+                                  <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1.5">
+                                    Email / Username Login
+                                  </p>
+                                  <p className="text-sm font-semibold text-stone-800 break-all">{p.email || '-'}</p>
+                                  <p className="text-xs text-stone-400 mt-1">{p.phone || '-'}</p>
+                                </div>
+                                <div className="mt-3 flex items-center gap-2">
+                                  <button
+                                    onClick={() => copyToClipboard(p.email, `p_email_${p.id}`, 'Email')}
+                                    className="px-2.5 py-1 bg-stone-100 hover:bg-stone-200 rounded-lg text-xs font-bold text-stone-700 transition-colors flex items-center gap-1"
+                                  >
+                                    {copiedKey === `p_email_${p.id}` ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                                    <span>Salin Email</span>
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Password Login */}
+                              <div className="bg-white rounded-2xl p-4 border border-stone-100 flex flex-col justify-between">
+                                <div>
+                                  <p className="text-[10px] font-black text-stone-400 uppercase tracking-widest mb-1.5">
+                                    Password Login
+                                  </p>
+                                  {p.password ? (
+                                    <div className="flex items-center gap-2 mt-1">
+                                      <code className="text-sm font-mono bg-stone-100 px-2.5 py-1 rounded-lg border border-stone-200 text-stone-800">
+                                        {isPassRevealed ? p.password : '••••••••'}
+                                      </code>
+                                      <button
+                                        onClick={() => toggleShowPassword(`partner_${p.id}`)}
+                                        className="p-1.5 text-stone-400 hover:text-stone-700 rounded-lg hover:bg-stone-100 transition-colors"
+                                        title={isPassRevealed ? "Sembunyikan" : "Tampilkan"}
+                                      >
+                                        {isPassRevealed ? <EyeOff size={14} /> : <Eye size={14} />}
+                                      </button>
+                                      <button
+                                        onClick={() => copyToClipboard(p.password, `p_pass_${p.id}`, 'Password')}
+                                        className="p-1.5 text-stone-400 hover:text-stone-700 rounded-lg hover:bg-stone-100 transition-colors"
+                                        title="Salin Password"
+                                      >
+                                        {copiedKey === `p_pass_${p.id}` ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} />}
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <span className="text-xs text-amber-600 bg-amber-50 px-2.5 py-1 rounded-lg font-bold border border-amber-200 inline-block mt-1">
+                                      Belum Memiliki Password
+                                    </span>
+                                  )}
+                                </div>
+                                <button
+                                  onClick={() => handleOpenSetPartnerPassword(p)}
+                                  className="mt-3 text-xs font-bold text-amber-700 hover:text-amber-900 hover:underline self-start flex items-center gap-1"
+                                >
+                                  <KeyRound size={12} />
+                                  <span>{p.password ? 'Ubah Password' : '+ Atur Password Baru'}</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Alamat & Catatan */}
+                            <div className="bg-white rounded-2xl p-4 border border-stone-100 mb-4 text-xs text-stone-600">
+                              <span className="font-bold text-stone-800">Alamat:</span> {p.address || '-'}
+                              {p.notes && (
+                                <p className="mt-1 text-stone-500"><strong className="text-stone-700">Catatan:</strong> {p.notes}</p>
                               )}
                             </div>
-                            <button
-                              onClick={() => handleToggleSuspendPartner(p.id, p.status, p.name)}
-                              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
-                                p.status === 'approved' 
-                                  ? 'bg-red-50 text-red-600 hover:bg-red-100 border border-red-200'
-                                  : 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200'
-                              }`}
-                            >
-                              {p.status === 'approved' ? 'Suspend Partner' : 'Aktifkan Kembali'}
-                            </button>
+
+                            {/* Action Buttons */}
+                            <div className="flex items-center justify-between gap-3 pt-3 border-t border-stone-100 flex-wrap">
+                              {p.status === 'pending' && (
+                                <div className="flex gap-2 flex-1">
+                                  <button
+                                    onClick={() => {
+                                      if (window.confirm(`Setujui kemitraan dengan "${p.name}"?`)) {
+                                        handleApprovePartner(p.id, p.ownerUid, p.name);
+                                      }
+                                    }}
+                                    className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5"
+                                  >
+                                    <CheckCircle2 size={14} />
+                                    <span>Setujui Partner</span>
+                                  </button>
+                                  <button
+                                    onClick={() => handleRejectPartner(p.id, p.ownerUid, p.name)}
+                                    className="flex-1 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5"
+                                  >
+                                    <AlertTriangle size={14} />
+                                    <span>Tolak Partner</span>
+                                  </button>
+                                </div>
+                              )}
+
+                              {(p.status === 'approved' || p.status === 'suspended') && (
+                                <button
+                                  onClick={() => handleToggleSuspendPartner(p.id, p.status, p.name)}
+                                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+                                    p.status === 'approved'
+                                      ? 'bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200'
+                                      : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
+                                  }`}
+                                >
+                                  {p.status === 'approved' ? 'Suspend Partner' : 'Aktifkan Kembali'}
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        )}
-                      </div>
-                    ))}
+                        );
+                      })}
                   </div>
                 )}
               </motion.div>
@@ -4580,11 +5124,17 @@ const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
                           })
                           .map((inst: any) => {
                             const adminUser = users.find(
-                              (u: any) => u.role === 'institution_admin' && u.institutionId === inst.id
+                              (u: any) =>
+                                (inst.adminUid && (u.uid === inst.adminUid || u.id === inst.adminUid)) ||
+                                (u.institutionId && u.institutionId === inst.id) ||
+                                (inst.email && u.email && u.email.toLowerCase().trim() === inst.email.toLowerCase().trim()) ||
+                                (inst.name && u.institutionName && u.institutionName.toLowerCase().trim() === inst.name.toLowerCase().trim())
                             );
-                            const displayEmail = adminUser?.email || inst.email || '-';
-                            const displayPassword = (adminUser as any)?.password || '-';
-                            const partnerCount = partners.filter((p: any) => p.institutionId === inst.id).length;
+                            const displayEmail = inst.email || adminUser?.email || '-';
+                            const displayPassword = inst.password || (adminUser as any)?.password || '';
+                            const instPartners = partners.filter((p: any) => p.institutionId === inst.id);
+                            const partnerCount = instPartners.length;
+                            const isInstPassRevealed = showPasswordMap[`inst_${inst.id}`] !== undefined ? showPasswordMap[`inst_${inst.id}`] : true;
 
                             return (
                               <tr key={inst.id} className="hover:bg-stone-50/60 transition-colors">
@@ -4595,11 +5145,57 @@ const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
                                 <td className="px-6 py-4 text-xs text-stone-600 capitalize">
                                   {inst.type === 'school' ? 'Sekolah' : inst.type || '-'}
                                 </td>
-                                <td className="px-6 py-4 text-xs font-medium text-stone-700">{displayEmail}</td>
                                 <td className="px-6 py-4">
-                                  <code className="text-xs font-mono bg-stone-100 px-2.5 py-1 rounded-lg border border-stone-200 text-stone-700">
-                                    {displayPassword}
-                                  </code>
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-xs font-semibold text-stone-800">{displayEmail}</span>
+                                    {displayEmail !== '-' && (
+                                      <button
+                                        onClick={() => copyToClipboard(displayEmail, `inst_email_${inst.id}`, 'Email')}
+                                        className="p-1 text-stone-400 hover:text-stone-700 transition-colors"
+                                        title="Salin Email"
+                                      >
+                                        {copiedKey === `inst_email_${inst.id}` ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-6 py-4">
+                                  {displayPassword ? (
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <code className="text-xs font-mono bg-amber-50 font-bold px-2.5 py-1 rounded-lg border border-amber-200 text-amber-900">
+                                        {isInstPassRevealed ? displayPassword : '••••••••'}
+                                      </code>
+                                      <button
+                                        onClick={() => toggleShowPassword(`inst_${inst.id}`)}
+                                        className="p-1 text-stone-400 hover:text-stone-700 transition-colors"
+                                        title={isInstPassRevealed ? "Sembunyikan" : "Tampilkan"}
+                                      >
+                                        {isInstPassRevealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                                      </button>
+                                      <button
+                                        onClick={() => copyToClipboard(displayPassword, `inst_pass_${inst.id}`, 'Password')}
+                                        className="p-1 text-stone-400 hover:text-stone-700 transition-colors"
+                                        title="Salin Password"
+                                      >
+                                        {copiedKey === `inst_pass_${inst.id}` ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                                      </button>
+                                      <button
+                                        onClick={() => handleOpenSetInstPassword(inst, displayPassword)}
+                                        className="p-1 text-stone-400 hover:text-amber-600 transition-colors"
+                                        title="Ubah Password"
+                                      >
+                                        <KeyRound size={12} />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      onClick={() => handleOpenSetInstPassword(inst, '')}
+                                      className="px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-800 rounded-lg text-[11px] font-bold border border-amber-300 flex items-center gap-1 transition-all"
+                                    >
+                                      <KeyRound size={12} />
+                                      <span>+ Atur Password</span>
+                                    </button>
+                                  )}
                                 </td>
                                 <td className="px-6 py-4">
                                   <span
@@ -4629,8 +5225,20 @@ const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
                                     {inst.status === 'active' ? 'Aktif' : inst.status || 'Pending'}
                                   </span>
                                 </td>
-                                <td className="px-6 py-4 text-center text-xs font-bold text-stone-800">
-                                  {partnerCount}
+                                <td className="px-6 py-4 text-center">
+                                  {partnerCount > 0 ? (
+                                    <button
+                                      onClick={() => setSelectedInstPartners(inst)}
+                                      className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-xl text-xs font-bold border border-blue-200 inline-flex items-center gap-1.5 transition-all shadow-xs"
+                                      title="Lihat daftar partner bank sampah institusi ini"
+                                    >
+                                      <Recycle size={13} className="text-blue-600" />
+                                      <span>{partnerCount} Bank Sampah</span>
+                                      <ChevronRight size={13} />
+                                    </button>
+                                  ) : (
+                                    <span className="text-stone-400 text-xs italic">0 Partner</span>
+                                  )}
                                 </td>
                                 <td className="px-6 py-4 text-right">
                                   <div className="flex items-center justify-end gap-2 flex-wrap">
@@ -6619,6 +7227,199 @@ const AdminDashboard = ({ onLogout }: { onLogout: () => void }) => {
                 <button
                   onClick={() => { setShowResetPasswordModal(false); setResetPasswordTarget(null); setNewPasswordInput(''); setConfirmNewPasswordInput(''); }}
                   className="flex-1 py-3 bg-stone-100 text-stone-600 rounded-2xl font-bold hover:bg-stone-200 transition-all"
+                >
+                  Batal
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal List Partner Bank Sampah Binaan Institusi */}
+      {selectedInstPartners && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-md flex items-center justify-center z-50 p-4 sm:p-6">
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="bg-white rounded-[36px] max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden"
+          >
+            <div className="p-6 border-b border-stone-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-display font-black text-stone-900 flex items-center gap-2">
+                  <Recycle size={20} className="text-blue-600" />
+                  <span>Mitra Bank Sampah Binaan</span>
+                </h3>
+                <p className="text-xs text-stone-500 mt-0.5">
+                  Unit bank sampah di bawah naungan: <strong className="text-stone-800">{selectedInstPartners.name}</strong>
+                </p>
+              </div>
+              <button
+                onClick={() => setSelectedInstPartners(null)}
+                className="w-9 h-9 rounded-full bg-stone-100 hover:bg-stone-200 flex items-center justify-center text-stone-600 transition-colors"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-3 flex-1">
+              {partners.filter(p => p.institutionId === selectedInstPartners.id).length === 0 ? (
+                <p className="text-center py-10 text-stone-400 text-sm italic">
+                  Belum ada partner bank sampah yang terdaftar di bawah institusi ini.
+                </p>
+              ) : (
+                partners
+                  .filter(p => p.institutionId === selectedInstPartners.id)
+                  .map(p => {
+                    const isRevealed = Boolean(showPasswordMap[`inst_part_${p.id}`]);
+                    return (
+                      <div key={p.id} className="bg-stone-50 rounded-2xl p-4 border border-stone-200/80 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="font-bold text-sm text-stone-900">{p.name}</h4>
+                          <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border ${
+                            p.status === 'approved' ? 'bg-emerald-100 text-emerald-700 border-emerald-200' :
+                            p.status === 'suspended' ? 'bg-stone-200 text-stone-600 border-stone-300' :
+                            'bg-amber-100 text-amber-700 border-amber-200'
+                          }`}>
+                            {p.status}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs pt-1">
+                          <div className="bg-white p-2.5 rounded-xl border border-stone-100">
+                            <p className="text-[10px] font-black text-stone-400 uppercase">Email Login</p>
+                            <div className="flex items-center justify-between gap-2 mt-0.5">
+                              <span className="font-mono text-stone-800 truncate">{p.email || '-'}</span>
+                              <button
+                                onClick={() => copyToClipboard(p.email, `sub_email_${p.id}`, 'Email')}
+                                className="text-stone-400 hover:text-stone-700"
+                              >
+                                {copiedKey === `sub_email_${p.id}` ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="bg-white p-2.5 rounded-xl border border-stone-100">
+                            <p className="text-[10px] font-black text-stone-400 uppercase">Password Login</p>
+                            <div className="flex items-center justify-between gap-2 mt-0.5">
+                              <span className="font-mono text-stone-800 truncate">
+                                {isRevealed ? (p.password || '-') : '••••••••'}
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  onClick={() => toggleShowPassword(`inst_part_${p.id}`)}
+                                  className="text-stone-400 hover:text-stone-700"
+                                >
+                                  {isRevealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                                </button>
+                                <button
+                                  onClick={() => copyToClipboard(p.password, `sub_pass_${p.id}`, 'Password')}
+                                  className="text-stone-400 hover:text-stone-700"
+                                >
+                                  {copiedKey === `sub_pass_${p.id}` ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between pt-1 text-[11px] text-stone-500">
+                          <span>Alamat: {p.address || '-'}</span>
+                          <button
+                            onClick={() => {
+                              setSelectedInstPartners(null);
+                              handleOpenSetPartnerPassword(p);
+                            }}
+                            className="text-blue-600 hover:underline font-bold"
+                          >
+                            Ubah Password
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+              )}
+            </div>
+
+            <div className="p-4 border-t border-stone-100 bg-stone-50 flex justify-end">
+              <button
+                onClick={() => setSelectedInstPartners(null)}
+                className="px-5 py-2.5 bg-stone-900 text-white rounded-xl text-xs font-bold hover:bg-stone-800 transition-colors"
+              >
+                Tutup
+              </button>
+            </div>
+          </motion.div>
+        </div>
+      )}
+
+      {/* Modal Atur/Ubah Password Institusi */}
+      {showSetInstPasswordModal && targetInstForPassword && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-md flex items-center justify-center z-50 p-6">
+          <div className="bg-white rounded-[32px] p-6 w-full max-w-sm shadow-2xl">
+            <h3 className="text-lg font-display font-black text-stone-900 mb-1 flex items-center gap-2">
+              <KeyRound size={20} className="text-amber-500" />
+              <span>Atur Password Institusi</span>
+            </h3>
+            <p className="text-xs text-stone-500 mb-4">
+              Atur password login admin untuk: <strong className="text-stone-800">{targetInstForPassword.name}</strong> ({targetInstForPassword.email})
+            </p>
+            <div className="space-y-3">
+              <input
+                type="text"
+                placeholder="Password Baru (min. 6 karakter)"
+                value={instPasswordInput}
+                onChange={(e) => setInstPasswordInput(e.target.value)}
+                className="w-full bg-stone-50 px-4 py-3 rounded-2xl border border-stone-200 outline-none focus:ring-2 focus:ring-emerald-500 text-sm text-stone-900 font-mono"
+              />
+              <div className="flex gap-2 pt-2">
+                <button
+                  onClick={handleSaveInstPassword}
+                  className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-xs font-bold transition-all shadow-md shadow-emerald-600/20"
+                >
+                  Simpan Password
+                </button>
+                <button
+                  onClick={() => { setShowSetInstPasswordModal(false); setTargetInstForPassword(null); }}
+                  className="py-3 px-4 bg-stone-100 hover:bg-stone-200 text-stone-600 rounded-2xl text-xs font-bold transition-all"
+                >
+                  Batal
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Atur/Ubah Password Partner */}
+      {showSetPartnerPasswordModal && targetPartnerForPassword && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-md flex items-center justify-center z-50 p-6">
+          <div className="bg-white rounded-[32px] p-6 w-full max-w-sm shadow-2xl">
+            <h3 className="text-lg font-display font-black text-stone-900 mb-1 flex items-center gap-2">
+              <KeyRound size={20} className="text-amber-500" />
+              <span>Atur Password Partner</span>
+            </h3>
+            <p className="text-xs text-stone-500 mb-4">
+              Atur password login untuk: <strong className="text-stone-800">{targetPartnerForPassword.name}</strong> ({targetPartnerForPassword.email})
+            </p>
+            <div className="space-y-3">
+              <input
+                type="text"
+                placeholder="Password Baru (min. 6 karakter)"
+                value={partnerPasswordInput}
+                onChange={(e) => setPartnerPasswordInput(e.target.value)}
+                className="w-full bg-stone-50 px-4 py-3 rounded-2xl border border-stone-200 outline-none focus:ring-2 focus:ring-emerald-500 text-sm text-stone-900 font-mono"
+              />
+              <div className="flex gap-2 pt-2">
+                <button
+                  onClick={handleSavePartnerPassword}
+                  className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-xs font-bold transition-all shadow-md shadow-emerald-600/20"
+                >
+                  Simpan Password
+                </button>
+                <button
+                  onClick={() => { setShowSetPartnerPasswordModal(false); setTargetPartnerForPassword(null); }}
+                  className="py-3 px-4 bg-stone-100 hover:bg-stone-200 text-stone-600 rounded-2xl text-xs font-bold transition-all"
                 >
                   Batal
                 </button>

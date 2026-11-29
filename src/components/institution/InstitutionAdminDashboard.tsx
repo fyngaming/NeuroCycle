@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Loader2, Ban, Plus, X } from 'lucide-react';
+import { Loader2, Ban, Plus, X, CheckCircle2 } from 'lucide-react';
 import { auth, db } from '../../lib/firebase';
 import { normalizePhotoUrl } from '../../lib/photoUrl';
 import {
@@ -271,6 +271,30 @@ export const InstitutionAdminDashboard: React.FC<InstitutionAdminDashboardProps>
     }
   };
 
+  const handleTogglePartnerStatus = async (partnerId: string, currentStatus: string, partnerName: string) => {
+    const isCurrentlyActive = currentStatus === 'approved';
+    const newStatus = isCurrentlyActive ? 'suspended' : 'approved';
+    const actionLabel = isCurrentlyActive ? 'menonaktifkan (suspend)' : 'mengaktifkan kembali';
+
+    if (!window.confirm(`Apakah Anda yakin ingin ${actionLabel} partner "${partnerName}"?`)) {
+      return;
+    }
+
+    try {
+      await updateDoc(doc(db, 'partners', partnerId), {
+        status: newStatus,
+        isSuspended: newStatus === 'suspended',
+        suspendedAt: newStatus === 'suspended' ? new Date().toISOString() : null,
+        suspendedBy: newStatus === 'suspended' ? (institution?.name || 'Admin Institusi') : null,
+        updatedAt: new Date().toISOString(),
+      });
+      alert(`Partner "${partnerName}" berhasil ${isCurrentlyActive ? 'dinonaktifkan (disuspend)' : 'diaktifkan kembali'}!`);
+    } catch (err) {
+      console.error('Error toggling partner status:', err);
+      alert('Gagal memperbarui status partner');
+    }
+  };
+
   // ─── Paginated Transactions ─────────────────────────────────────────
   const filteredTransactions = useMemo(() => {
     if (!txSearch.trim()) return transactions;
@@ -296,12 +320,13 @@ export const InstitutionAdminDashboard: React.FC<InstitutionAdminDashboardProps>
       .filter((tx: any) => tx.photoUrl && typeof tx.photoUrl === 'string' && tx.photoUrl.trim() !== '')
       .forEach((tx: any) => {
       const user = users.find((u: any) => 
-        (tx.userUid && u.uid === tx.userUid) || 
+        (tx.userUid && (u.uid === tx.userUid || u.id === tx.userUid)) || 
+        (tx.userId && (u.uid === tx.userId || u.id === tx.userId)) ||
         (tx.userEmail && u.email && u.email.toLowerCase() === tx.userEmail.toLowerCase()) || 
-        (tx.userToken && u.qrToken && u.qrToken === tx.userToken)
+        (tx.userToken && (u.qrToken === tx.userToken || u.token === tx.userToken))
       );
-      const resolvedEmail = tx.userEmail || user?.email || tx.userToken || '-';
-      const resolvedName = tx.userName || user?.displayName || (resolvedEmail !== '-' ? resolvedEmail.split('@')[0] : 'User');
+      const resolvedEmail = tx.userEmail || user?.email || '-';
+      const resolvedName = tx.userName || user?.displayName || user?.name || (resolvedEmail !== '-' ? resolvedEmail.split('@')[0] : 'Nasabah');
       rows.push({
         id: tx.id,
         displayName: resolvedName,
@@ -491,28 +516,61 @@ export const InstitutionAdminDashboard: React.FC<InstitutionAdminDashboardProps>
               <table className="w-full text-left">
                 <thead className="bg-stone-50">
                   <tr>
-                    <th className="px-6 py-3 text-[10px] font-black text-stone-400 uppercase">Nama</th>
+                    <th className="px-6 py-3 text-[10px] font-black text-stone-400 uppercase">Nama Bank Sampah</th>
                     <th className="px-6 py-3 text-[10px] font-black text-stone-400 uppercase">Status</th>
                     <th className="px-6 py-3 text-[10px] font-black text-stone-400 uppercase">Password</th>
                     <th className="px-6 py-3 text-[10px] font-black text-stone-400 uppercase">Owner UID</th>
+                    <th className="px-6 py-3 text-[10px] font-black text-stone-400 uppercase text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-50">
-                  {partners.map((p: any) => (
-                    <tr key={p.id} className="hover:bg-stone-50/50">
-                      <td className="px-6 py-4 text-sm font-bold text-stone-800">{p.name}</td>
-                      <td className="px-6 py-4">
-                        <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase border ${
-                          p.status === 'approved' ? 'bg-emerald-100 text-emerald-700 border-emerald-200' :
-                          p.status === 'pending' ? 'bg-amber-100 text-amber-700 border-amber-200' :
-                          p.status === 'rejected' ? 'bg-red-100 text-red-700 border-red-200' :
-                          'bg-stone-100 text-stone-700 border-stone-200'
-                        }`}>{p.status}</span>
-                      </td>
-                      <td className="px-6 py-4 text-xs font-mono font-semibold text-stone-700">{p.password || '-'}</td>
-                      <td className="px-6 py-4 text-[10px] font-mono text-stone-400">{p.ownerUid}</td>
-                    </tr>
-                  ))}
+                  {partners.map((p: any) => {
+                    const isApproved = p.status === 'approved';
+                    const isSuspended = p.status === 'suspended';
+                    return (
+                      <tr key={p.id} className="hover:bg-stone-50/50">
+                        <td className="px-6 py-4">
+                          <p className="text-sm font-bold text-stone-800">{p.name}</p>
+                          {p.email && <p className="text-xs text-stone-400 mt-0.5">{p.email}</p>}
+                        </td>
+                        <td className="px-6 py-4">
+                          <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase border ${
+                            isApproved ? 'bg-emerald-100 text-emerald-700 border-emerald-200' :
+                            isSuspended ? 'bg-rose-100 text-rose-700 border-rose-200' :
+                            p.status === 'pending' ? 'bg-amber-100 text-amber-700 border-amber-200' :
+                            'bg-stone-100 text-stone-700 border-stone-200'
+                          }`}>
+                            {isApproved ? 'AKTIF' : isSuspended ? 'NONAKTIF' : p.status}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4 text-xs font-mono font-semibold text-stone-700">{p.password || '-'}</td>
+                        <td className="px-6 py-4 text-[10px] font-mono text-stone-400">{p.ownerUid || '-'}</td>
+                        <td className="px-6 py-4 text-right">
+                          {isApproved ? (
+                            <button
+                              onClick={() => handleTogglePartnerStatus(p.id, p.status, p.name)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-all active:scale-95 cursor-pointer ml-auto"
+                              title="Nonaktifkan partner ini jika terdapat aktivitas mencurigakan"
+                            >
+                              <Ban size={13} />
+                              <span>Nonaktifkan</span>
+                            </button>
+                          ) : isSuspended ? (
+                            <button
+                              onClick={() => handleTogglePartnerStatus(p.id, p.status, p.name)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold transition-all active:scale-95 cursor-pointer ml-auto"
+                              title="Aktifkan kembali partner ini"
+                            >
+                              <CheckCircle2 size={13} />
+                              <span>Aktifkan</span>
+                            </button>
+                          ) : (
+                            <span className="text-stone-400 text-xs italic">-</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -600,8 +658,8 @@ export const InstitutionAdminDashboard: React.FC<InstitutionAdminDashboardProps>
               <table className="w-full text-left">
                 <thead className="bg-stone-50">
                   <tr>
-                    <th className="px-6 py-3 text-[10px] font-black text-stone-400 uppercase">Nama</th>
-                    <th className="px-6 py-3 text-[10px] font-black text-stone-400 uppercase">Email / Token</th>
+                    <th className="px-6 py-3 text-[10px] font-black text-stone-400 uppercase">Nama / Username</th>
+                    <th className="px-6 py-3 text-[10px] font-black text-stone-400 uppercase">Email Penyetor</th>
                     <th className="px-6 py-3 text-[10px] font-black text-stone-400 uppercase">Partner</th>
                     <th className="px-6 py-3 text-[10px] font-black text-stone-400 uppercase">Kategori</th>
                     <th className="px-6 py-3 text-[10px] font-black text-stone-400 uppercase">Berat</th>

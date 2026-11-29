@@ -218,6 +218,8 @@ const PartnerTransactionSubmit = ({ partnerUid, onClose, onDone }: { partnerUid?
           updatedAt: new Date().toISOString(),
           institutionId: partnerInstitutionId || null,
           partnerId: partnerUid || null,
+          userName: resolvedUser?.data?.displayName || resolvedUser?.data?.name || (resolvedUser?.data?.email ? resolvedUser.data.email.split('@')[0] : 'Nasabah'),
+          userEmail: resolvedUser?.data?.email || '',
           // Simpan foto bukti agar terlihat di dashboard admin
           photoUrl: photoUrl || '',
           image: photoUrl || '',
@@ -231,6 +233,8 @@ const PartnerTransactionSubmit = ({ partnerUid, onClose, onDone }: { partnerUid?
           partnerId: partnerUid || null,
           partnerName: partnerName || (isUnapproved ? 'Bank Sampah Belum Terdaftar' : 'Bank Sampah'),
           userUid: resolvedUser.uid,
+          userName: resolvedUser?.data?.displayName || resolvedUser?.data?.name || (resolvedUser?.data?.email ? resolvedUser.data.email.split('@')[0] : 'Nasabah'),
+          userEmail: resolvedUser?.data?.email || '',
           userToken: trimmedToken,
           category: category,
           weight: finalTotalWeight,
